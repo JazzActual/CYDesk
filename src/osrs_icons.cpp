@@ -95,16 +95,14 @@ void drawOrLetter(TFT_eSPI& tft, int x, int y, int size, const Sprite& sprite, c
     scaleInto(size, sprite, scale, dw, dh, ox, oy);
     const int dx = x + ox;
     const int dy = y + oy;
-    if (scale == 1) {
-      // pushImage needs byte-swap on this panel; fillRect does not.
-      const bool prev = tft.getSwapBytes();
-      tft.setSwapBytes(true);
-      tft.pushImage(dx, dy, sprite.w, sprite.h, sprite.pixels);
-      tft.setSwapBytes(prev);
-    } else {
-      for (int sy = 0; sy < sprite.h; sy++) {
-        for (int sx = 0; sx < sprite.w; sx++) {
-          const uint16_t c = pgm_read_word(sprite.pixels + sy * sprite.w + sx);
+    // Always per-pixel so item chroma keys leave the page/vignette showing.
+    for (int sy = 0; sy < sprite.h; sy++) {
+      for (int sx = 0; sx < sprite.w; sx++) {
+        const uint16_t c = pgm_read_word(sprite.pixels + sy * sprite.w + sx);
+        if (c == kChroma) continue;
+        if (scale == 1) {
+          tft.drawPixel(dx + sx, dy + sy, c);
+        } else {
           tft.fillRect(dx + sx * scale, dy + sy * scale, scale, scale, c);
         }
       }
@@ -153,11 +151,12 @@ void drawOrLetterSoftCircle(TFT_eSPI& tft, int x, int y, int size, const Sprite&
 
       const int sx = (px - ox) / scale;
       const int sy = (py - oy) / scale;
-      uint16_t c = bg;
-      if (sx >= 0 && sy >= 0 && sx < sprite.w && sy < sprite.h) {
-        c = pgm_read_word(sprite.pixels + sy * sprite.w + sx);
-      }
+      if (sx < 0 || sy < 0 || sx >= sprite.w || sy >= sprite.h) continue;
+      const uint16_t sample = pgm_read_word(sprite.pixels + sy * sprite.w + sx);
+      // Chroma = inventory hole — leave the gray vignette underneath.
+      if (sample == kChroma) continue;
 
+      uint16_t c = sample;
       if (dist2 > rInner2) {
         // Feather: approximate coverage from squared radii (no sqrt).
         const int span = rOuter2 - rInner2;

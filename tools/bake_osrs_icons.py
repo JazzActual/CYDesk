@@ -27,6 +27,8 @@ CACHE = ROOT / "local" / "osrs_icon_cache"
 
 UA = {"User-Agent": "CYDesk-icon-bake/0.1 (contact: cydesk.local)"}
 BG = (0x0A, 0x10, 0x18)
+# RGB565 magenta chroma key — draw code skips these so the vignette shows through.
+CHROMA565 = 0xF81F
 
 # SkillId order must match src/osrs_helpers.h
 SKILLS = [
@@ -143,19 +145,44 @@ def cached_get(key: str, url: str) -> bytes | None:
     return blob
 
 
-def to_rgb565(img: Image.Image, size: int) -> list[int]:
+def is_inventory_hole(r: int, g: int, b: int, a: int) -> bool:
+    """True for inventory/magenta/near-black BG that should not cover the vignette."""
+    if a < 64:
+        return True
+    # Classic OSRS / GIF magenta key.
+    if r >= 200 and b >= 200 and g <= 40:
+        return True
+    # Leftover opaque inventory black (often 0,0,1 in WeirdGloop sprites).
+    if max(r, g, b) <= 8:
+        return True
+    return False
+
+
+def to_rgb565(img: Image.Image, size: int, *, punch_bg: bool = False) -> list[int]:
     img = img.convert("RGBA")
     # Nearest after fit into square — keeps interface icons crisp.
     img.thumbnail((size, size), Image.Resampling.LANCZOS)
-    canvas = Image.new("RGBA", (size, size), (*BG, 255))
+    # Transparent canvas when punching; navy fill for skill/boss UI icons.
+    if punch_bg:
+        canvas = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+    else:
+        canvas = Image.new("RGBA", (size, size), (*BG, 255))
     ox = (size - img.width) // 2
     oy = (size - img.height) // 2
     canvas.alpha_composite(img, (ox, oy))
-    rgb = canvas.convert("RGB")
     out: list[int] = []
     for y in range(size):
         for x in range(size):
-            r, g, b = rgb.getpixel((x, y))
+            r, g, b, a = canvas.getpixel((x, y))
+            if punch_bg and is_inventory_hole(r, g, b, a):
+                out.append(CHROMA565)
+                continue
+            if not punch_bg and a < 255:
+                # Composite partial alpha onto navy for skill/boss icons.
+                t = a / 255.0
+                r = int(BG[0] + (r - BG[0]) * t)
+                g = int(BG[1] + (g - BG[1]) * t)
+                b = int(BG[2] + (b - BG[2]) * t)
             out.append(((r & 0xF8) << 8) | ((g & 0xFC) << 3) | (b >> 3))
     return out
 
@@ -195,7 +222,7 @@ def main() -> int:
         if not blob:
             print(f"  miss item {item_id}")
             continue
-        item_pixels[item_id] = to_rgb565(Image.open(io.BytesIO(blob)), 24)
+        item_pixels[item_id] = to_rgb565(Image.open(io.BytesIO(blob)), 24, punch_bg=True)
         print(f"  ok {item_id}")
 
     print("Bosses @16…")

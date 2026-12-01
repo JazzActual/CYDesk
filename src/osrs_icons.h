@@ -13,6 +13,9 @@ struct Sprite {
   int h;
 };
 
+// Item bake chroma key (magenta). Draw skips these so the page/vignette shows.
+constexpr uint16_t kChroma = 0xF81F;
+
 // Returns a sprite when a baked icon exists; otherwise pixels == nullptr.
 Sprite item(uint32_t id);
 Sprite skill(uint8_t skillId);
