@@ -21,6 +21,41 @@ void logOnce() {
                 static_cast<unsigned>(data::kItemCount),
                 static_cast<unsigned>(data::kBossCount));
 }
+
+void drawLetterGutter(TFT_eSPI& tft, int x, int y, int size, char letter, uint16_t bg,
+                      uint16_t muted, uint16_t text) {
+  tft.fillRect(x, y, size, size, muted);
+  tft.drawRect(x, y, size, size, theme::PANEL);
+  if (!letter) letter = '?';
+  fonts::use(tft, fonts::Id::Tiny);
+  tft.setTextDatum(MC_DATUM);
+  tft.setTextColor(text, muted);
+  char buf[2] = {letter, '\0'};
+  if (letter >= 'a' && letter <= 'z') buf[0] = static_cast<char>(letter - 'a' + 'A');
+  tft.drawString(buf, x + size / 2, y + size / 2);
+  tft.setTextColor(text, bg);
+}
+
+void scaleInto(int size, const Sprite& sprite, int& scale, int& dw, int& dh, int& ox, int& oy) {
+  scale = size / sprite.w;
+  const int scaleH = size / sprite.h;
+  if (scaleH < scale) scale = scaleH;
+  if (scale < 1) scale = 1;
+  dw = sprite.w * scale;
+  dh = sprite.h * scale;
+  ox = (size - dw) / 2;
+  oy = (size - dh) / 2;
+}
+
+uint16_t blend565(uint16_t fg, uint16_t bg, uint8_t a) {
+  // a=255 → fg, a=0 → bg. Expand RGB565 channels, lerp, pack.
+  const int fr = (fg >> 11) & 0x1F, fg6 = (fg >> 5) & 0x3F, fb = fg & 0x1F;
+  const int br = (bg >> 11) & 0x1F, bg6 = (bg >> 5) & 0x3F, bb = bg & 0x1F;
+  const int r = br + ((fr - br) * a) / 255;
+  const int g = bg6 + ((fg6 - bg6) * a) / 255;
+  const int b = bb + ((fb - bb) * a) / 255;
+  return static_cast<uint16_t>((r << 11) | (g << 5) | b);
+}
 }  // namespace
 
 Sprite item(uint32_t id) {
@@ -56,14 +91,10 @@ void drawOrLetter(TFT_eSPI& tft, int x, int y, int size, const Sprite& sprite, c
   if (size < 8) size = 8;
   if (sprite.pixels && sprite.w > 0 && sprite.h > 0) {
     // Integer nearest-neighbor upscale into the gutter (GE hero uses 3×/4×).
-    int scale = size / sprite.w;
-    const int scaleH = size / sprite.h;
-    if (scaleH < scale) scale = scaleH;
-    if (scale < 1) scale = 1;
-    const int dw = sprite.w * scale;
-    const int dh = sprite.h * scale;
-    const int dx = x + (size - dw) / 2;
-    const int dy = y + (size - dh) / 2;
+    int scale, dw, dh, ox, oy;
+    scaleInto(size, sprite, scale, dw, dh, ox, oy);
+    const int dx = x + ox;
+    const int dy = y + oy;
     if (scale == 1) {
       // pushImage needs byte-swap on this panel; fillRect does not.
       const bool prev = tft.getSwapBytes();
@@ -80,16 +111,62 @@ void drawOrLetter(TFT_eSPI& tft, int x, int y, int size, const Sprite& sprite, c
     }
     return;
   }
-  tft.fillRect(x, y, size, size, muted);
-  tft.drawRect(x, y, size, size, theme::PANEL);
-  if (!letter) letter = '?';
-  fonts::use(tft, fonts::Id::Tiny);
-  tft.setTextDatum(MC_DATUM);
-  tft.setTextColor(text, muted);
-  char buf[2] = {letter, '\0'};
-  if (letter >= 'a' && letter <= 'z') buf[0] = static_cast<char>(letter - 'a' + 'A');
-  tft.drawString(buf, x + size / 2, y + size / 2);
-  tft.setTextColor(text, bg);
+  drawLetterGutter(tft, x, y, size, letter, bg, muted, text);
+}
+
+void drawOrLetterSoftCircle(TFT_eSPI& tft, int x, int y, int size, const Sprite& sprite,
+                            char letter, uint16_t bg, uint16_t muted, uint16_t text) {
+  if (size < 8) size = 8;
+  if (!(sprite.pixels && sprite.w > 0 && sprite.h > 0)) {
+    // Letter fallback: round muted disc instead of a square gutter.
+    const int cx = x + size / 2;
+    const int cy = y + size / 2;
+    const int r = size / 2 - 1;
+    tft.fillCircle(cx, cy, r, muted);
+    if (!letter) letter = '?';
+    fonts::use(tft, fonts::Id::Tiny);
+    tft.setTextDatum(MC_DATUM);
+    tft.setTextColor(text, muted);
+    char buf[2] = {letter, '\0'};
+    if (letter >= 'a' && letter <= 'z') buf[0] = static_cast<char>(letter - 'a' + 'A');
+    tft.drawString(buf, cx, cy);
+    tft.setTextColor(text, bg);
+    return;
+  }
+
+  int scale, dw, dh, ox, oy;
+  scaleInto(size, sprite, scale, dw, dh, ox, oy);
+  // Soft rim ~3 px wide so the clip reads round, not a hard cookie-cutter.
+  const int rOuter = size / 2;
+  const int rInner = rOuter > 3 ? rOuter - 3 : rOuter;
+  const int rOuter2 = rOuter * rOuter;
+  const int rInner2 = rInner * rInner;
+  const int half = size / 2;
+
+  for (int py = 0; py < size; py++) {
+    const int dy = py - half;
+    const int dy2 = dy * dy;
+    for (int px = 0; px < size; px++) {
+      const int dx = px - half;
+      const int dist2 = dx * dx + dy2;
+      if (dist2 > rOuter2) continue;  // fully outside — leave page bg
+
+      const int sx = (px - ox) / scale;
+      const int sy = (py - oy) / scale;
+      uint16_t c = bg;
+      if (sx >= 0 && sy >= 0 && sx < sprite.w && sy < sprite.h) {
+        c = pgm_read_word(sprite.pixels + sy * sprite.w + sx);
+      }
+
+      if (dist2 > rInner2) {
+        // Feather: approximate coverage from squared radii (no sqrt).
+        const int span = rOuter2 - rInner2;
+        const int a = span > 0 ? (255 * (rOuter2 - dist2)) / span : 0;
+        c = blend565(c, bg, static_cast<uint8_t>(a < 0 ? 0 : (a > 255 ? 255 : a)));
+      }
+      tft.drawPixel(x + px, y + py, c);
+    }
+  }
 }
 
 }  // namespace icons

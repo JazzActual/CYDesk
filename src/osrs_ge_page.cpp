@@ -61,25 +61,28 @@ uint16_t softAccent() {
   return theme::rgb(((c >> 16) & 0xFF) / 2, ((c >> 8) & 0xFF) / 2, (c & 0xFF) / 2);
 }
 
-// Mix accent toward navy BG. weight 0 = BG, 255 = full accent.
-uint16_t glowColor(uint8_t weight) {
-  const uint32_t c = theme::accentRgb();
-  const int ar = (c >> 16) & 0xFF;
-  const int ag = (c >> 8) & 0xFF;
-  const int ab = c & 0xFF;
-  const int br = 0x0a, bg = 0x10, bb = 0x18;
-  return theme::rgb(br + (ar - br) * weight / 255, bg + (ag - bg) * weight / 255,
-                    bb + (ab - bb) * weight / 255);
+// Soft slate under the hero icon — not accent, not parchment.
+constexpr uint16_t kIconGray = theme::rgb(0x2e, 0x3c, 0x48);
+
+uint16_t blend565(uint16_t fg, uint16_t bg, uint8_t a) {
+  const int fr = (fg >> 11) & 0x1F, fg6 = (fg >> 5) & 0x3F, fb = fg & 0x1F;
+  const int br = (bg >> 11) & 0x1F, bg6 = (bg >> 5) & 0x3F, bb = bg & 0x1F;
+  const int r = br + ((fr - br) * a) / 255;
+  const int g = bg6 + ((fg6 - bg6) * a) / 255;
+  const int b = bb + ((fb - bb) * a) / 255;
+  return static_cast<uint16_t>((r << 11) | (g << 5) | b);
 }
 
-// Soft ring only — no filled tile. Outer circles fade into BG.
-void drawIconGlow(TFT_eSPI& tft, int cx, int cy, int iconSize) {
-  const int baseR = iconSize / 2 + 2;
-  static const uint8_t kWeights[] = {28, 48, 78, 120};
-  for (int i = 3; i >= 0; i--) {
-    tft.drawCircle(cx, cy, baseR + 1 + i, glowColor(kWeights[i]));
+// Circular gray disc that soft-fades outward into navy BG (no hard ring).
+// fillCircle outer→inner so the fade is a solid vignette, not stroke bands.
+void drawGrayVignette(TFT_eSPI& tft, int cx, int cy, int rCore, int rOuter) {
+  if (rOuter < rCore) rOuter = rCore;
+  const int span = rOuter - rCore;
+  for (int r = rOuter; r > rCore; r--) {
+    const uint8_t a = span > 0 ? static_cast<uint8_t>((255 * (rOuter - r)) / span) : 255;
+    tft.fillCircle(cx, cy, r, blend565(kIconGray, theme::BG, a));
   }
-  tft.drawCircle(cx, cy, baseR, softAccent());
+  tft.fillCircle(cx, cy, rCore, kIconGray);
 }
 
 // GitHub-style thin sparkline from stored buy samples.
@@ -114,30 +117,33 @@ void drawTrend(TFT_eSPI& tft, int itemIndex, int top) {
 }
 
 void drawHero(TFT_eSPI& tft, const osrs::ge::Quote& q) {
-  // Icon is the visual center — large nearest-neighbor scale + soft glow ring
-  // (no filled tile). 72 = 3× baked 24 on 320×240; 96 = 4× on taller panels.
+  // Icon is the visual center on a soft gray circular vignette that fades to
+  // navy. Sprite is round-masked so square edges never show. No accent rings,
+  // no white/parchment tile. 72 = 3× baked 24; 96 = 4× on taller panels.
   const int cx = tft.width() / 2;
   const int iconSize = layout::tall(tft) ? 96 : 72;
-  // Glow extends ~6 px past the sprite; keep clear air under the name.
-  const int glowPad = 6;
-  const int iconY = layout::tall(tft) ? 54 : 34;
+  const int fade = 12;  // gray → navy band outside the icon
+  // Keep name clear of the vignette top (Medium ~24 px from y=4).
+  const int iconY = layout::tall(tft) ? 56 : 38;
   const int iconCy = iconY + iconSize / 2;
-  const int belowIcon = iconY + iconSize + glowPad;
+  const int belowIcon = iconY + iconSize + fade;
 
   fonts::use(tft, fonts::Id::Medium);
   tft.setTextDatum(TC_DATUM);
   tft.setTextColor(theme::accent(), theme::BG);
   tft.drawString(fitWidth(tft, q.name, tft.width() - 2 * MARGIN), cx, 4);
 
-  drawIconGlow(tft, cx, iconCy, iconSize);
-  osrs::icons::drawOrLetter(tft, cx - iconSize / 2, iconY, iconSize, osrs::icons::item(q.id),
-                            initialOf(q.name), theme::BG, theme::PANEL, theme::TEXT);
+  drawGrayVignette(tft, cx, iconCy, iconSize / 2, iconSize / 2 + fade);
+  // Feather the sprite into the gray core so square inventory corners dissolve.
+  osrs::icons::drawOrLetterSoftCircle(tft, cx - iconSize / 2, iconY, iconSize,
+                                      osrs::icons::item(q.id), initialOf(q.name), kIconGray,
+                                      theme::PANEL, theme::TEXT);
 
   if (!q.ok) {
     fonts::use(tft, fonts::Id::Tiny);
     tft.setTextDatum(TC_DATUM);
     tft.setTextColor(theme::MUTED, theme::BG);
-    const int msgY = belowIcon + 10;
+    const int msgY = belowIcon + 8;
     if (osrs::ge::lastError().length()) {
       tft.setTextColor(theme::PINK, theme::BG);
       tft.drawString(osrs::ge::lastError(), cx, msgY);
@@ -150,7 +156,7 @@ void drawHero(TFT_eSPI& tft, const osrs::ge::Quote& q) {
   }
 
   // Clock is 56 px (MC); its top sits on belowIcon. Sell clears the sparkline.
-  const int priceY = belowIcon + (layout::tall(tft) ? 36 : 28);
+  const int priceY = belowIcon + (layout::tall(tft) ? 34 : 24);
   fonts::use(tft, fonts::Id::Clock);
   tft.setTextDatum(MC_DATUM);
   tft.setTextColor(theme::TEXT, theme::BG);

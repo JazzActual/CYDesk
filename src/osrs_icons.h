@@ -23,5 +23,10 @@ Sprite boss(const char* activityOrLabel);
 void drawOrLetter(TFT_eSPI& tft, int x, int y, int size, const Sprite& sprite, char letter,
                   uint16_t bg, uint16_t muted, uint16_t text);
 
+// Same as drawOrLetter, but soft-clips the sprite to a circle (feathered rim
+// blends into bg). Outside the circle nothing is drawn — no square edges.
+void drawOrLetterSoftCircle(TFT_eSPI& tft, int x, int y, int size, const Sprite& sprite,
+                            char letter, uint16_t bg, uint16_t muted, uint16_t text);
+
 }  // namespace icons
 }  // namespace osrs
