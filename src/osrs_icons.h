@@ -1,0 +1,27 @@
+// OSRS icon lookup. v1 ships letter-fallback gutters; baked RGB565 sprites
+// can be added later without changing the draw call sites.
+#pragma once
+#include <Arduino.h>
+#include <TFT_eSPI.h>
+
+namespace osrs {
+namespace icons {
+
+struct Sprite {
+  const uint16_t* pixels = nullptr;  // RGB565, row-major, PROGMEM
+  int w = 0;
+  int h = 0;
+};
+
+// Returns a sprite when a baked icon exists; otherwise pixels == nullptr.
+Sprite item(uint32_t id);
+Sprite skill(uint8_t skillId);
+Sprite boss(const char* activityOrLabel);
+
+// Draw a sprite, or a muted letter square of the same size when missing.
+// Always occupies `size`×`size` so layout gutters stay fixed.
+void drawOrLetter(TFT_eSPI& tft, int x, int y, int size, const Sprite& sprite, char letter,
+                  uint16_t bg, uint16_t muted, uint16_t text);
+
+}  // namespace icons
+}  // namespace osrs

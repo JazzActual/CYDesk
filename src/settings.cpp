@@ -3,11 +3,42 @@
 #include <Preferences.h>
 
 #include "home_strip.h"
+#include "osrs_helpers.h"
 #include "theme.h"
 
 namespace {
 // Preferences groups keys into "namespaces" (max 15 chars). Keys are max 15 chars too.
 constexpr const char* NVS_NAMESPACE = "cydesk";
+
+uint16_t migrateScreens(Preferences& prefs) {
+  // New 16-bit key. Legacy builds stored an 8-bit "screens" with Status in bit 7.
+  if (prefs.isKey("scrbits")) {
+    uint16_t screens = prefs.getUShort("scrbits", Settings::SCREENS_DEFAULT);
+    screens &= Settings::SCREENS_ALL;
+    // Legacy all-on values written before OSRS existed should not force OSRS on.
+    if (screens == 0x00FFu || screens == 0x007Fu) {
+      screens = Settings::SCREENS_DEFAULT;
+    }
+    screens |= 1u << ScreenStatus;
+    if ((screens & ~(1u << ScreenStatus)) == 0) screens |= 1u << ScreenHome;
+    return screens;
+  }
+  if (prefs.isKey("screens")) {
+    const uint8_t legacy = prefs.getUChar("screens", 0xFF);
+    uint16_t screens = 0;
+    if (legacy == 0xFF || legacy == 0x7F) {
+      screens = Settings::SCREENS_DEFAULT;
+    } else {
+      // Keep Home..Repos (bits 0–6). Old Status bit 7 is discarded; Status is
+      // forced on at its new index. OSRS bits stay clear (opt-in).
+      screens = static_cast<uint16_t>(legacy & 0x7Fu);
+      screens |= 1u << ScreenStatus;
+      if ((screens & ~(1u << ScreenStatus)) == 0) screens |= 1u << ScreenHome;
+    }
+    return screens;
+  }
+  return Settings::SCREENS_DEFAULT;
+}
 }  // namespace
 
 void Settings::load() {
@@ -28,6 +59,19 @@ void Settings::load() {
   wardriftUser = prefs.isKey("warduser") ? prefs.getString("warduser", "") : "";
   wardriftPass = prefs.isKey("wardpass") ? prefs.getString("wardpass", "") : "";
   githubRepos = prefs.isKey("ghrepos") ? prefs.getString("ghrepos", "") : "";
+  osrsRsn = prefs.isKey("osrsrsn") ? prefs.getString("osrsrsn", "") : "";
+  osrsWatch = prefs.isKey("osrswatch") ? prefs.getString("osrswatch", "") : "";
+  osrsBosses = prefs.isKey("osrsbosses") ? prefs.getString("osrsbosses", "") : "";
+  osrsMode = prefs.isKey("osrsmode") ? prefs.getUChar("osrsmode", 0) : 0;
+  osrsFocusSkill = prefs.isKey("osrsfocus") ? prefs.getUChar("osrsfocus", 0) : 0;
+  osrsGeMinutes = prefs.isKey("osrsgemin") ? prefs.getUChar("osrsgemin", 15) : 15;
+  osrsHiscoresMinutes = prefs.isKey("osrshmin") ? prefs.getUChar("osrshmin", 30) : 30;
+  if (osrsMode > 4) osrsMode = 0;
+  osrsFocusSkill = osrs::clampSkillId(osrsFocusSkill);
+  if (osrsGeMinutes < 5) osrsGeMinutes = 5;
+  if (osrsGeMinutes > 60) osrsGeMinutes = 60;
+  if (osrsHiscoresMinutes < 15) osrsHiscoresMinutes = 15;
+  if (osrsHiscoresMinutes > 120) osrsHiscoresMinutes = 120;
   wigleMinute = prefs.isKey("wiglmin") ? prefs.getUShort("wiglmin", 4 * 60) : 4 * 60;
   if (wigleMinute > 23 * 60 + 59) wigleMinute = 4 * 60;
   fahrenheit = prefs.getBool("fahrenheit", true);
@@ -43,12 +87,7 @@ void Settings::load() {
   ledColor &= 0xFFFFFFu;
   ledBrightness = prefs.isKey("ledbright") ? prefs.getUChar("ledbright", 40) : 40;
   if (ledBrightness < 1 || ledBrightness > 100) ledBrightness = 40;
-  screens = prefs.isKey("screens") ? prefs.getUChar("screens", SCREENS_ALL) : SCREENS_ALL;
-  screens &= SCREENS_ALL;
-  // The build before Repos stored "all on" as 0x7F, with Status in bit 6.
-  if (screens == 0x7F) screens = SCREENS_ALL;
-  screens |= 1u << ScreenStatus;
-  if ((screens & ~(1u << ScreenStatus)) == 0) screens |= 1u << ScreenHome;
+  screens = migrateScreens(prefs);
   // Home strip pack (source + three fields). No key yet = never configured =
   // stay Off so fresh installs and upgraded desks without a choice show no
   // strip. A saved pack keeps the user's source (including an explicit Off).
@@ -98,6 +137,13 @@ void Settings::save() const {
   prefs.putString("warduser", wardriftUser);
   prefs.putString("wardpass", wardriftPass);
   prefs.putString("ghrepos", githubRepos);
+  prefs.putString("osrsrsn", osrsRsn);
+  prefs.putString("osrswatch", osrsWatch);
+  prefs.putString("osrsbosses", osrsBosses);
+  prefs.putUChar("osrsmode", osrsMode);
+  prefs.putUChar("osrsfocus", osrsFocusSkill);
+  prefs.putUChar("osrsgemin", osrsGeMinutes);
+  prefs.putUChar("osrshmin", osrsHiscoresMinutes);
   prefs.remove("blenames");
   prefs.remove("wardkey");  // an upload key cannot read the dashboard
   prefs.putUShort("wiglmin", wigleMinute);
@@ -105,7 +151,8 @@ void Settings::save() const {
   prefs.putBool("clock24h", clock24h);
   prefs.putUChar("pet", petAnimal);
   prefs.putUChar("petmode", petMode);
-  prefs.putUChar("screens", screens);
+  prefs.putUShort("scrbits", screens);
+  prefs.remove("screens");  // legacy 8-bit key
   prefs.putUInt("accent", accent & 0xFFFFFFu);
   prefs.putBool("ledon", ledOn);
   prefs.putUInt("ledcolor", ledColor & 0xFFFFFFu);

@@ -25,7 +25,7 @@ class Page {
 
 class PageManager {
  public:
-  static constexpr size_t MAX_PAGES = 8;
+  static constexpr size_t MAX_PAGES = 11;
 
   explicit PageManager(TFT_eSPI& tft) : tft_(tft) {}
 

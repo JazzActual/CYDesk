@@ -8,7 +8,10 @@
 //   5. Wardrift  character level and wardrive counts
 //   6. Stars     first GitHub repo, big count and daily line
 //   7. Repos     the list of GitHub repos, once two or more are saved
-//   8. Status    settings / Wi-Fi / weather diagnostics
+//   8. GE        OSRS Grand Exchange watchlist (1–3 items; optional)
+//   9. Hiscores  OSRS total level + focus XP bar (optional)
+//  10. Boss KC   OSRS boss kill counts (optional)
+//  11. Status    settings / Wi-Fi / weather diagnostics
 //
 // Setup happens in two parts:
 //   1. No Wi-Fi saved -> the Wi-Fi portal opens by itself (CYDesk).
@@ -16,7 +19,7 @@
 //   2. On the home Wi-Fi, the board serves a settings page at
 //      http://cydesk.local for name, country + postal code, WeatherAPI key,
 //      WDGWars key, WiGLE login, Wardrift username and password, GitHub
-//      repos, units, and the rear RGB LED color.
+//      repos, OSRS, units, and the rear RGB LED color.
 
 #include <Arduino.h>
 #include <TFT_eSPI.h>
@@ -28,6 +31,11 @@
 #include "github_service.h"
 #include "home_page.h"
 #include "hourly_page.h"
+#include "osrs_boss_page.h"
+#include "osrs_ge_page.h"
+#include "osrs_ge_service.h"
+#include "osrs_hiscores_page.h"
+#include "osrs_hiscores_service.h"
 #include "ota.h"
 #include "pages.h"
 #include "pins.h"
@@ -66,6 +74,9 @@ WiglePage wiglePage(settings);
 WardriftPage wardriftPage(settings);
 GithubPage githubPage(settings);
 GithubListPage githubListPage(settings);
+OsrsGePage osrsGePage(settings);
+OsrsHiscoresPage osrsHiscoresPage(settings);
+OsrsBossPage osrsBossPage(settings);
 StatusPage statusPage(settings, weather::lastError());
 
 void applyScreens() {
@@ -115,6 +126,8 @@ void serviceSettingsPage() {
     wigle::prepare(settings);
     wardrift::prepare(settings);
     github::prepare(settings);
+    osrs::ge::prepare(settings);
+    osrs::hiscores::prepare(settings);
     rgb_led::apply(settings);  // saved LED color (also ends a live preview)
     applyScreens();
     pages.redraw();
@@ -177,6 +190,9 @@ void setup() {
   pages.add(&wardriftPage);
   pages.add(&githubPage);
   pages.add(&githubListPage);
+  pages.add(&osrsGePage);
+  pages.add(&osrsHiscoresPage);
+  pages.add(&osrsBossPage);
   pages.add(&statusPage);
 
   settings.load();
@@ -231,7 +247,7 @@ void loop() {
   rgb_led::handle();
   ota::handle();
   // One download at a time: weather, then WDGWars, then WiGLE, then Wardrift,
-  // then one GitHub repo.
+  // then one GitHub repo, then OSRS GE / hiscores.
   if (networkReady) {
     const bool wantWeather = settings.screenOn(ScreenHome) || settings.screenOn(ScreenHourly) ||
                              settings.screenOn(ScreenStatus);
@@ -251,6 +267,11 @@ void loop() {
       wardrift::update(settings);
     }
     if (settings.screenOn(ScreenStars) || settings.screenOn(ScreenRepos)) github::update(settings);
+    if (settings.screenOn(ScreenOsrsGe)) osrs::ge::update(settings);
+    // Hiscores fetch also feeds Boss KC (and would feed a future Home strip).
+    if (settings.screenOn(ScreenOsrsHiscores) || settings.screenOn(ScreenOsrsBoss)) {
+      osrs::hiscores::update(settings);
+    }
   } else if (weather::takeChanged()) {
     pages.dataChanged();
   }

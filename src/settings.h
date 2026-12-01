@@ -26,6 +26,9 @@ enum Screen : uint8_t {
   ScreenWardrift,
   ScreenStars,
   ScreenRepos,
+  ScreenOsrsGe,
+  ScreenOsrsHiscores,
+  ScreenOsrsBoss,
   ScreenStatus,
   ScreenCount
 };
@@ -41,6 +44,14 @@ struct Settings {
   String wardriftUser;     // Wardrift username
   String wardriftPass;     // Wardrift password; never printed
   String githubRepos;      // up to four "owner/repo" lines, public repos
+  // OSRS (optional pages; default off). RSN / mode shared by Hiscores + Boss.
+  String osrsRsn;          // ≤12 game chars
+  String osrsWatch;        // up to 3 "id,name" lines
+  String osrsBosses;       // up to 4 "Activity Name|Short" lines
+  uint8_t osrsMode = 0;    // 0 main, 1 IM, 2 HCIM, 3 UIM, 4 GIM
+  uint8_t osrsFocusSkill = 0;  // SkillId; default Attack
+  uint8_t osrsGeMinutes = 15;
+  uint8_t osrsHiscoresMinutes = 30;
   // When to ask WiGLE, as minutes after local midnight. Default 4:00 AM.
   // One successful check per day; the last numbers stay up until the next one.
   uint16_t wigleMinute = 4 * 60;
@@ -54,10 +65,15 @@ struct Settings {
   uint8_t petAnimal = static_cast<uint8_t>(PetAnimal::Fox);
   uint8_t petMode = static_cast<uint8_t>(PetMode::Reacts);
 
-  // Which screens a tap visits. Every bit starts on. Status is always on.
-  // Home is forced on if every other screen is off.
-  static constexpr uint8_t SCREENS_ALL = (1u << ScreenCount) - 1;
-  uint8_t screens = SCREENS_ALL;
+  // Which screens a tap visits. Status is always on. Home is forced on if
+  // every other screen is off. OSRS screens default off until enabled.
+  static constexpr uint16_t SCREENS_ALL = (1u << ScreenCount) - 1;
+  // Fresh / migrated default: every non-OSRS screen on, OSRS off.
+  static constexpr uint16_t SCREENS_DEFAULT =
+      (((1u << ScreenOsrsGe) - 1u) | (1u << ScreenStatus));
+  static constexpr uint16_t SCREENS_OSRS_MASK =
+      (1u << ScreenOsrsGe) | (1u << ScreenOsrsHiscores) | (1u << ScreenOsrsBoss);
+  uint16_t screens = SCREENS_DEFAULT;
   bool screenOn(uint8_t index) const {
     return index < ScreenCount && (screens & (1u << index)) != 0;
   }
