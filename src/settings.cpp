@@ -3,6 +3,7 @@
 #include <Preferences.h>
 
 #include "home_strip.h"
+#include "osrs_helpers.h"
 #include "theme.h"
 
 namespace {
@@ -68,7 +69,9 @@ void Settings::load() {
   githubRepos = prefs.isKey("ghrepos") ? prefs.getString("ghrepos", "") : "";
   osrsRsn = prefs.isKey("osrsrsn") ? prefs.getString("osrsrsn", "") : "";
   osrsWatch = prefs.isKey("osrswatch") ? prefs.getString("osrswatch", "") : "";
-  osrsBosses = prefs.isKey("osrsbosses") ? prefs.getString("osrsbosses", "") : "";
+  // Cap at MAX_BOSSES (3) so a older 4-line NVS list trims on load.
+  osrsBosses = osrs::normalizeBossesText(prefs.isKey("osrsbosses") ? prefs.getString("osrsbosses", "")
+                                                                  : "");
   osrsMode = prefs.isKey("osrsmode") ? prefs.getUChar("osrsmode", 0) : 0;
   osrsGeMinutes = prefs.isKey("osrsgemin") ? prefs.getUChar("osrsgemin", 15) : 15;
   osrsHiscoresMinutes = prefs.isKey("osrshmin") ? prefs.getUChar("osrshmin", 30) : 30;
@@ -144,7 +147,7 @@ void Settings::save() const {
   prefs.putString("ghrepos", githubRepos);
   prefs.putString("osrsrsn", osrsRsn);
   prefs.putString("osrswatch", osrsWatch);
-  prefs.putString("osrsbosses", osrsBosses);
+  prefs.putString("osrsbosses", osrs::normalizeBossesText(osrsBosses));
   prefs.putUChar("osrsmode", osrsMode);
   prefs.putUChar("osrsgemin", osrsGeMinutes);
   prefs.putUChar("osrshmin", osrsHiscoresMinutes);

@@ -6,7 +6,7 @@
 namespace osrs {
 
 constexpr int MAX_WATCH = 3;
-constexpr int MAX_BOSSES = 4;
+constexpr int MAX_BOSSES = 3;
 constexpr int MAX_NAME = 24;
 constexpr int MAX_RSN = 12;
 

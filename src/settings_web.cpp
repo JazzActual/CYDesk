@@ -482,7 +482,7 @@ void handleRoot() {
   html += "<label for='osrsbosses'>Boss KC list</label>"
           "<textarea id='osrsbosses' name='osrsbosses' maxlength='240'>" +
           escapeHtml(s.osrsBosses) + "</textarea>"
-          "<div class='hint'>Up to 4 lines as <code>Activity Name|Short</code> "
+          "<div class='hint'>Up to 3 lines as <code>Activity Name|Short</code> "
           "(example: <code>Theatre of Blood|ToB</code>). Match the official hiscores "
           "activity name. Common: Zulrah, Vorkath, Chambers of Xeric, Tombs of Amascut.</div>";
 

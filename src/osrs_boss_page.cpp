@@ -28,6 +28,7 @@ void centerMessage(TFT_eSPI& tft, const char* primary, const char* secondary, ui
 }
 
 String fitWidth(TFT_eSPI& tft, const String& text, int maxWidth) {
+  if (maxWidth < 8) return String();
   if (tft.textWidth(text) <= maxWidth) return text;
   String fitted = text;
   while (fitted.length() > 1) {
@@ -37,11 +38,11 @@ String fitWidth(TFT_eSPI& tft, const String& text, int maxWidth) {
   return fitted;
 }
 
-void drawList(TFT_eSPI& tft, const Settings& settings) {
+void drawColumns(TFT_eSPI& tft, const Settings& settings) {
   osrs::BossItem bosses[osrs::MAX_BOSSES];
   const int n = osrs::normalizeBosses(settings.osrsBosses, bosses, osrs::MAX_BOSSES);
   if (n <= 0) {
-    centerMessage(tft, "No bosses selected", "Add up to 4 on the settings page", theme::TEXT);
+    centerMessage(tft, "No bosses selected", "Add up to 3 on the settings page", theme::TEXT);
     return;
   }
 
@@ -68,16 +69,27 @@ void drawList(TFT_eSPI& tft, const Settings& settings) {
   if (osrs::hiscores::stale()) title += " - stale";
   tft.drawString(title, MARGIN, 6);
 
-  const bool wide = layout::wide(tft);
-  const int headerH = 24;
-  const int rowH = (tft.height() - headerH - MARGIN) / n;
-  const int icon = layout::tall(tft) ? 20 : 18;
+  // Horizontal columns: large soft-circle icon, short label, KC count.
+  // Baked boss sprites are 16 px → 3×/4× nearest-neighbor.
+  const int headerH = 26;
+  const int icon = layout::tall(tft) ? 64 : 48;
+  const int bandTop = headerH;
+  const int bandH = tft.height() - bandTop - MARGIN;
+  // icon + gap + Tiny label + gap + Small/Medium count
+  const int stackH = icon + 8 + 14 + 6 + 20;
+  const int iconY = bandTop + (bandH - stackH) / 2;
+  const int colW = (tft.width() - 2 * MARGIN) / n;
+
   for (int i = 0; i < n; i++) {
-    const int y = headerH + i * rowH;
-    const int midY = y + rowH / 2;
-    osrs::icons::drawOrLetterSoftCircle(tft, MARGIN, midY - icon / 2, icon,
+    const int cx = MARGIN + colW * i + colW / 2;
+    osrs::icons::drawOrLetterSoftCircle(tft, cx - icon / 2, iconY, icon,
                                         osrs::icons::boss(bosses[i].activity), bosses[i].label[0],
                                         theme::BG, theme::PANEL, theme::TEXT);
+
+    fonts::use(tft, fonts::Id::Tiny);
+    tft.setTextDatum(TC_DATUM);
+    tft.setTextColor(theme::MUTED, theme::BG);
+    tft.drawString(fitWidth(tft, bosses[i].label, colW - 8), cx, iconY + icon + 8);
 
     const osrs::hiscores::Activity* act = osrs::hiscores::findActivity(bosses[i].activity);
     String count = "—";
@@ -89,26 +101,9 @@ void drawList(TFT_eSPI& tft, const Settings& settings) {
     if (osrs::hiscores::stale() && ok) count += "*";
 
     fonts::use(tft, fonts::Id::Small);
-    const int countW = tft.textWidth(count);
-    fonts::use(tft, fonts::Id::Medium);
-    tft.setTextDatum(ML_DATUM);
-    tft.setTextColor(theme::accent(), theme::BG);
-    const int nameX = MARGIN + icon + 10;
-    const int nameMax = tft.width() - nameX - countW - MARGIN - 8;
-    const int nameY = (wide && act && act->rank > 0) ? midY - 8 : midY;
-    tft.drawString(fitWidth(tft, bosses[i].label, nameMax), nameX, nameY);
-
-    fonts::use(tft, fonts::Id::Small);
-    tft.setTextDatum(MR_DATUM);
+    tft.setTextDatum(TC_DATUM);
     tft.setTextColor(ok && !osrs::hiscores::stale() ? theme::TEXT : theme::MUTED, theme::BG);
-    tft.drawString(count, tft.width() - MARGIN, midY);
-
-    if (wide && act && act->rank > 0) {
-      fonts::use(tft, fonts::Id::Tiny);
-      tft.setTextDatum(TL_DATUM);
-      tft.setTextColor(theme::MUTED, theme::BG);
-      tft.drawString(String("#") + compactCount(act->rank), nameX, midY + 10);
-    }
+    tft.drawString(count, cx, iconY + icon + 28);
   }
 }
 }  // namespace
@@ -121,7 +116,7 @@ uint32_t OsrsBossPage::signature() const {
 void OsrsBossPage::draw(TFT_eSPI& tft) {
   shown_ = signature();
   tft.fillScreen(theme::BG);
-  drawList(tft, settings_);
+  drawColumns(tft, settings_);
 }
 
 void OsrsBossPage::update(TFT_eSPI& tft) {

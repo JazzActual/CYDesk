@@ -50,7 +50,7 @@ struct Settings {
   // Combat / Skills / Boss.
   String osrsRsn;          // ≤12 game chars
   String osrsWatch;        // up to 3 "id,name" lines
-  String osrsBosses;       // up to 4 "Activity Name|Short" lines
+  String osrsBosses;       // up to 3 "Activity Name|Short" lines
   uint8_t osrsMode = 0;    // 0 main, 1 IM, 2 HCIM, 3 UIM, 4 GIM
   uint8_t osrsGeMinutes = 15;
   uint8_t osrsHiscoresMinutes = 30;
