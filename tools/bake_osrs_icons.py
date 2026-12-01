@@ -80,32 +80,10 @@ ITEMS = [
     27277,  # Tumeken's shadow
 ]
 
-# Hiscores activity name (or substring) → wiki File title.
-BOSSES = [
-    ("Zulrah", "File:Zulrah icon.png"),
-    ("Vorkath", "File:Vorkath icon.png"),
-    ("Callisto", "File:Callisto icon.png"),
-    ("Vet'ion", "File:Vet'ion icon.png"),
-    ("Vetion", "File:Vet'ion icon.png"),
-    ("General Graardor", "File:General Graardor icon.png"),
-    ("Kree'arra", "File:Kree'arra icon.png"),
-    ("Commander Zilyana", "File:Commander Zilyana icon.png"),
-    ("K'ril Tsutsaroth", "File:K'ril Tsutsaroth icon.png"),
-    ("Chaos Elemental", "File:Chaos Elemental icon.png"),
-    ("King Black Dragon", "File:King Black Dragon icon.png"),
-    ("Abyssal Sire", "File:Abyssal Sire icon.png"),
-    ("Cerberus", "File:Cerberus icon.png"),
-    ("Theatre of Blood", "File:Verzik Vitur icon.png"),
-    ("Chambers of Xeric", "File:Great Olm icon.png"),
-    ("Tombs of Amascut", "File:Tumeken's Warden icon.png"),
-    ("The Nightmare", "File:The Nightmare icon.png"),
-    ("Phosani's Nightmare", "File:Phosani's Nightmare icon.png"),
-    ("Nex", "File:Nex icon.png"),
-    ("Duke Sucellus", "File:Duke Sucellus icon.png"),
-    ("The Leviathan", "File:The Leviathan icon.png"),
-    ("The Whisperer", "File:The Whisperer icon.png"),
-    ("Vardorvis", "File:Vardorvis icon.png"),
-]
+# Boss sprites are NOT baked into PROGMEM anymore — the desk downloads only the
+# configured bosses (≤3) at runtime into RAM/NVS (see src/osrs_icon_fetch.cpp).
+# Keep this empty so a re-bake does not reintroduce a full boss pack.
+BOSSES: list[tuple[str, str]] = []
 
 
 def fetch(url: str) -> bytes:

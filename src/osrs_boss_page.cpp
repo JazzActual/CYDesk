@@ -7,6 +7,7 @@
 #include "layout.h"
 #include "osrs_helpers.h"
 #include "osrs_hiscores_service.h"
+#include "osrs_icon_fetch.h"
 #include "osrs_icons.h"
 #include "theme.h"
 
@@ -70,7 +71,7 @@ void drawColumns(TFT_eSPI& tft, const Settings& settings) {
   tft.drawString(title, MARGIN, 6);
 
   // Horizontal columns: large soft-circle icon, short label, KC count.
-  // Baked boss sprites are 16 px → 3×/4× nearest-neighbor.
+  // On-demand boss sprites are 16 px → 3×/4× nearest-neighbor.
   const int headerH = 26;
   const int icon = layout::tall(tft) ? 64 : 48;
   const int bandTop = headerH;
@@ -110,7 +111,18 @@ void drawColumns(TFT_eSPI& tft, const Settings& settings) {
 
 uint32_t OsrsBossPage::signature() const {
   if (!settings_.osrsBosses.length() && !settings_.osrsRsn.length()) return 0;
-  return 0xC0000000u | osrs::hiscores::generation();
+  // Redraw when hiscores land, when a boss icon finishes downloading, or when
+  // the configured list changes (icons must not wait on the hiscores poll).
+  uint32_t sig = 0xC0000000u;
+  sig |= (osrs::hiscores::generation() & 0x0FFFu);
+  sig |= (osrs::icons::bossGeneration() & 0x0FFFu) << 12;
+  uint32_t h = 2166136261u;
+  for (unsigned i = 0; i < settings_.osrsBosses.length(); i++) {
+    h ^= static_cast<uint8_t>(settings_.osrsBosses[i]);
+    h *= 16777619u;
+  }
+  sig ^= (h & 0xFFu) << 24;
+  return sig;
 }
 
 void OsrsBossPage::draw(TFT_eSPI& tft) {

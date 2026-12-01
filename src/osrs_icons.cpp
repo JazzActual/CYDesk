@@ -4,6 +4,7 @@
 
 #include "fonts.h"
 #include "osrs_icon_data.h"
+#include "osrs_icon_fetch.h"
 #include "theme.h"
 
 namespace osrs {
@@ -75,7 +76,10 @@ Sprite skill(uint8_t skillId) {
 
 Sprite boss(const char* activityOrLabel) {
   logOnce();
-  if (!activityOrLabel || !activityOrLabel[0]) return Sprite{nullptr, 0, 0};
+  // Prefer the on-demand cache (configured bosses only). PROGMEM boss packs
+  // are intentionally empty — see tools/bake_osrs_icons.py.
+  Sprite cached = bossCached(activityOrLabel);
+  if (cached.pixels) return cached;
   for (size_t i = 0; i < data::kBossCount; i++) {
     const char* key = data::kBosses[i].key;
     if (!key) continue;
@@ -96,6 +100,7 @@ void drawOrLetter(TFT_eSPI& tft, int x, int y, int size, const Sprite& sprite, c
     const int dx = x + ox;
     const int dy = y + oy;
     // Always per-pixel so item chroma keys leave the page/vignette showing.
+    // pgm_read_word is fine for both PROGMEM and RAM sprites on ESP32.
     for (int sy = 0; sy < sprite.h; sy++) {
       for (int sx = 0; sx < sprite.w; sx++) {
         const uint16_t c = pgm_read_word(sprite.pixels + sy * sprite.w + sx);
