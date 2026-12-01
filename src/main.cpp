@@ -9,9 +9,9 @@
 //   6. Stars     first GitHub repo, big count and daily line
 //   7. Repos     the list of GitHub repos, once two or more are saved
 //   8. GE        OSRS Grand Exchange watchlist (1–3 items; optional)
-//   9. Hiscores  OSRS total level hero (optional)
-//  10. Combat    OSRS combat skills (optional)
-//  11. Skills    OSRS non-combat skills (optional)
+//   9. Combat    OSRS combat level + combat skills (optional; bit ScreenOsrsHiscores)
+//  10. (folded)  legacy Combat index — always off
+//  11. Skills    OSRS all skills + total level (optional)
 //  12. Boss KC   OSRS boss kill counts (optional)
 //  13. Status    settings / Wi-Fi / weather diagnostics
 //
@@ -89,7 +89,8 @@ void applyScreens() {
   Serial.printf("[pages] registered %u (ScreenCount %u)\n", unsigned(pages.count()),
                 unsigned(ScreenCount));
   for (uint8_t i = 0; i < ScreenCount && i < pages.count(); i++) {
-    const bool on = settings.screenOn(i);
+    // ScreenOsrsCombat is folded into the Hiscores/Combat page — never enable it.
+    const bool on = (i == ScreenOsrsCombat) ? false : settings.screenOn(i);
     pages.setEnabled(i, on);
     if (on) Serial.printf("[pages] on: %u %s\n", i, pages.pageName(i));
   }
@@ -280,9 +281,9 @@ void loop() {
     }
     if (settings.screenOn(ScreenStars) || settings.screenOn(ScreenRepos)) github::update(settings);
     if (settings.screenOn(ScreenOsrsGe)) osrs::ge::update(settings);
-    // Hiscores fetch feeds Hiscores / Combat / Skills / Boss KC.
-    if (settings.screenOn(ScreenOsrsHiscores) || settings.screenOn(ScreenOsrsCombat) ||
-        settings.screenOn(ScreenOsrsSkills) || settings.screenOn(ScreenOsrsBoss)) {
+    // Hiscores fetch feeds Combat / Skills / Boss KC.
+    if (settings.screenOn(ScreenOsrsHiscores) || settings.screenOn(ScreenOsrsSkills) ||
+        settings.screenOn(ScreenOsrsBoss)) {
       osrs::hiscores::update(settings);
     }
     // Redraw the visible page when an OSRS fetch finishes (same idea as weather).

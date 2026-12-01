@@ -10,7 +10,7 @@
 #include "theme.h"
 
 namespace {
-constexpr int MARGIN = 18;
+constexpr int MARGIN = 10;
 
 void centerMessage(TFT_eSPI& tft, const char* primary, const char* secondary, uint16_t color) {
   fonts::use(tft, fonts::Id::Small);
@@ -43,54 +43,51 @@ void drawGrid(TFT_eSPI& tft, const Settings& settings) {
     return;
   }
 
-  // Non-combat skills (everything after Magic). 4×4 with centered cells and
-  // a clear gap between rows so Tiny labels never collide.
-  const uint8_t ids[] = {
-      osrs::SkillCooking,    osrs::SkillWoodcutting, osrs::SkillFletching, osrs::SkillFishing,
-      osrs::SkillFiremaking, osrs::SkillCrafting,    osrs::SkillSmithing,  osrs::SkillMining,
-      osrs::SkillHerblore,   osrs::SkillAgility,     osrs::SkillThieving,  osrs::SkillSlayer,
-      osrs::SkillFarming,    osrs::SkillRunecraft,   osrs::SkillHunter,    osrs::SkillConstruction};
-  constexpr int n = 16;
-  constexpr int cols = 4;
-  constexpr int rows = 4;
-
-  const int headerH = 24;
+  // All 23 skills (combat + non-combat) + total level in the header.
+  constexpr int cols = 6;
+  constexpr int rows = 4;  // 24 cells; last left blank
+  const int headerH = 22;
   const int top = headerH;
   const int gridW = tft.width() - 2 * MARGIN;
-  const int gridH = tft.height() - top - MARGIN;
+  const int gridH = tft.height() - top - 6;
   const int cellW = gridW / cols;
   const int cellH = gridH / rows;
-  const int icon = layout::tall(tft) ? 18 : 16;
-  // icon + Small level + Tiny short, with a few px of air under each cell.
-  const int stackH = icon + 18 + 12;
+  const int icon = layout::tall(tft) ? 16 : 14;
+  const int stackH = icon + 14 + 10;
 
   fonts::use(tft, fonts::Id::Tiny);
   tft.setTextDatum(TL_DATUM);
   tft.setTextColor(theme::MUTED, theme::BG);
   String title = "Skills";
   if (osrs::hiscores::stale()) title += " - stale";
-  tft.drawString(title, MARGIN, 6);
+  tft.drawString(title, MARGIN, 5);
 
-  for (int i = 0; i < n; i++) {
+  fonts::use(tft, fonts::Id::Small);
+  tft.setTextDatum(TR_DATUM);
+  tft.setTextColor(theme::TEXT, theme::BG);
+  const String total = s.overall.present ? String(static_cast<long>(s.overall.level)) : String("-");
+  tft.drawString(String("total ") + total, tft.width() - MARGIN, 4);
+
+  for (int i = 0; i < osrs::SkillCount; i++) {
     const int col = i % cols;
     const int row = i / cols;
+    if (row >= rows) break;
     const int cx = MARGIN + col * cellW + cellW / 2;
     const int cy = top + row * cellH;
-    const uint8_t sid = ids[i];
+    const uint8_t sid = static_cast<uint8_t>(i);
     const auto& sk = s.skills[sid];
 
     const int iconY = cy + (cellH - stackH) / 2;
     osrs::icons::drawOrLetter(tft, cx - icon / 2, iconY, icon, osrs::icons::skill(sid),
                               osrs::skillShort(sid)[0], theme::BG, theme::PANEL, theme::TEXT);
 
-    fonts::use(tft, fonts::Id::Small);
+    fonts::use(tft, fonts::Id::Tiny);
     tft.setTextDatum(TC_DATUM);
     tft.setTextColor(theme::TEXT, theme::BG);
-    tft.drawString(sk.present ? String(sk.level) : String("-"), cx, iconY + icon + 2);
+    tft.drawString(sk.present ? String(sk.level) : String("-"), cx, iconY + icon + 1);
 
-    fonts::use(tft, fonts::Id::Tiny);
     tft.setTextColor(theme::MUTED, theme::BG);
-    tft.drawString(osrs::skillShort(sid), cx, iconY + icon + 18);
+    tft.drawString(osrs::skillShort(sid), cx, iconY + icon + 13);
   }
 }
 }  // namespace

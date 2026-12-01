@@ -1,4 +1,4 @@
-// OSRS Skills page: non-combat skills in a readable grid.
+// OSRS Skills page: all 23 skills + total level.
 #pragma once
 #include "pages.h"
 #include "settings.h"

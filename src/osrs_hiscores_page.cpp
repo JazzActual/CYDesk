@@ -2,14 +2,15 @@
 
 #include <WiFi.h>
 
-#include "count_text.h"
 #include "fonts.h"
 #include "layout.h"
+#include "osrs_helpers.h"
 #include "osrs_hiscores_service.h"
+#include "osrs_icons.h"
 #include "theme.h"
 
 namespace {
-constexpr int MARGIN = 18;
+constexpr int MARGIN = 14;
 
 void centerMessage(TFT_eSPI& tft, const char* primary, const char* secondary, uint16_t color) {
   fonts::use(tft, fonts::Id::Small);
@@ -51,10 +52,8 @@ const char* modeTag(uint8_t mode) {
   }
 }
 
-void drawHero(TFT_eSPI& tft, const Settings& /*settings*/) {
-  // Hiscores is RSN + combat + total only. Combat/Skills live on their own pages.
-  // No XP bar. Roomy margins so nothing crowds.
-  const layout::HeroStats L = layout::heroStats(tft.height());
+void drawCombat(TFT_eSPI& tft, const Settings& /*settings*/) {
+  // Combat page: big combat level + the seven combat skills. Total lives on Skills.
   const osrs::hiscores::Snapshot& s = osrs::hiscores::current();
   if (!s.ok) {
     if (osrs::hiscores::lastError().length()) {
@@ -63,7 +62,7 @@ void drawHero(TFT_eSPI& tft, const Settings& /*settings*/) {
     } else if (WiFi.status() != WL_CONNECTED) {
       centerMessage(tft, "Waiting for Wi-Fi", nullptr, theme::MUTED);
     } else {
-      centerMessage(tft, "Loading hiscores...", nullptr, theme::MUTED);
+      centerMessage(tft, "Loading combat...", nullptr, theme::MUTED);
     }
     return;
   }
@@ -76,39 +75,63 @@ void drawHero(TFT_eSPI& tft, const Settings& /*settings*/) {
   tft.setTextDatum(TL_DATUM);
   tft.setTextColor(theme::accent(), theme::BG);
   const int nameMax = tft.width() - 2 * MARGIN - (tagW ? tagW + 10 : 0);
-  tft.drawString(fitWidth(tft, s.rsn, nameMax), MARGIN, L.nameY + 2);
+  tft.drawString(fitWidth(tft, s.rsn, nameMax), MARGIN, 6);
 
   if (tag) {
     fonts::use(tft, fonts::Id::Small);
     tft.setTextDatum(TR_DATUM);
     tft.setTextColor(theme::PINK, theme::BG);
-    tft.drawString(tag, tft.width() - MARGIN, L.nameY + 6);
+    tft.drawString(tag, tft.width() - MARGIN, 8);
   }
 
-  String sub = String("combat ") + String(s.combat);
-  if (osrs::hiscores::stale()) sub += " - stale";
-  fonts::use(tft, fonts::Id::Tiny);
-  tft.setTextDatum(TL_DATUM);
-  tft.setTextColor(theme::MUTED, theme::BG);
-  tft.drawString(sub, MARGIN, L.subY + 2);
-
+  // Combat level hero (replaces the old total-level number).
+  const int heroY = layout::tall(tft) ? 72 : 58;
   fonts::use(tft, fonts::Id::Clock);
   tft.setTextDatum(MC_DATUM);
   tft.setTextColor(theme::TEXT, theme::BG);
-  tft.drawString(String(static_cast<long>(s.overall.level)), tft.width() / 2, L.heroY);
+  String cmb = String(s.combat);
+  if (osrs::hiscores::stale()) cmb += "*";
+  tft.drawString(cmb, tft.width() / 2, heroY);
 
-  // Clock is 56 px (MC); keep the label clear of the glyph box.
   fonts::use(tft, fonts::Id::Tiny);
   tft.setTextDatum(TC_DATUM);
   tft.setTextColor(theme::MUTED, theme::BG);
-  tft.drawString("total level", tft.width() / 2, L.heroY + 34);
+  tft.drawString("combat", tft.width() / 2, heroY + 30);
 
-  if (s.overall.rank > 0) {
+  // Seven combat skills under the hero: 4 + 3 centered.
+  const uint8_t ids[7] = {osrs::SkillAttack,   osrs::SkillStrength, osrs::SkillDefence,
+                          osrs::SkillHitpoints, osrs::SkillRanged,   osrs::SkillPrayer,
+                          osrs::SkillMagic};
+  const int icon = layout::tall(tft) ? 20 : 18;
+  const int gridTop = heroY + 48;
+  const int usableH = tft.height() - gridTop - 8;
+  const int rowH = usableH / 2;
+  const int stackH = icon + 4 + 14 + 2 + 11;
+
+  auto cell = [&](uint8_t sid, int cx, int bandTop, int bandH) {
+    const auto& sk = s.skills[sid];
+    const int iconY = bandTop + (bandH - stackH) / 2;
+    osrs::icons::drawOrLetter(tft, cx - icon / 2, iconY, icon, osrs::icons::skill(sid),
+                              osrs::skillShort(sid)[0], theme::BG, theme::PANEL, theme::TEXT);
+    fonts::use(tft, fonts::Id::Small);
+    tft.setTextDatum(TC_DATUM);
+    tft.setTextColor(theme::TEXT, theme::BG);
+    tft.drawString(sk.present ? String(sk.level) : String("-"), cx, iconY + icon + 3);
     fonts::use(tft, fonts::Id::Tiny);
-    tft.setTextDatum(BC_DATUM);
     tft.setTextColor(theme::MUTED, theme::BG);
-    tft.drawString(String("rank ") + compactCount(s.overall.rank), tft.width() / 2,
-                   tft.height() - MARGIN);
+    tft.drawString(osrs::skillShort(sid), cx, iconY + icon + 20);
+  };
+
+  const int colsTop = 4;
+  const int colsBot = 3;
+  const int colW0 = (tft.width() - 2 * MARGIN) / colsTop;
+  for (int i = 0; i < colsTop; i++) {
+    cell(ids[i], MARGIN + colW0 * i + colW0 / 2, gridTop, rowH);
+  }
+  const int colW1 = (tft.width() - 2 * MARGIN) / colsBot;
+  const int botPad = (tft.width() - 2 * MARGIN - colW1 * colsBot) / 2;
+  for (int i = 0; i < colsBot; i++) {
+    cell(ids[colsTop + i], MARGIN + botPad + colW1 * i + colW1 / 2, gridTop + rowH, rowH);
   }
 }
 }  // namespace
@@ -128,7 +151,7 @@ void OsrsHiscoresPage::draw(TFT_eSPI& tft) {
     centerMessage(tft, "No RSN yet", "Add one on the settings page", theme::TEXT);
     return;
   }
-  drawHero(tft, settings_);
+  drawCombat(tft, settings_);
 }
 
 void OsrsHiscoresPage::update(TFT_eSPI& tft) {

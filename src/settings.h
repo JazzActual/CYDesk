@@ -46,8 +46,9 @@ struct Settings {
   String wardriftUser;     // Wardrift username
   String wardriftPass;     // Wardrift password; never printed
   String githubRepos;      // up to four "owner/repo" lines, public repos
-  // OSRS (optional pages; default off). RSN / mode shared by Hiscores /
-  // Combat / Skills / Boss.
+  // OSRS (optional pages; default off). RSN / mode shared by Combat /
+  // Skills / Boss. ScreenOsrsHiscores is the Combat page bit; ScreenOsrsCombat
+  // is a folded legacy index (always off after migrate).
   String osrsRsn;          // ≤12 game chars
   String osrsWatch;        // up to 3 "id,name" lines
   String osrsBosses;       // up to 3 "Activity Name|Short" lines
@@ -74,8 +75,8 @@ struct Settings {
   static constexpr uint16_t SCREENS_DEFAULT =
       (((1u << ScreenOsrsGe) - 1u) | (1u << ScreenStatus));
   static constexpr uint16_t SCREENS_OSRS_MASK =
-      (1u << ScreenOsrsGe) | (1u << ScreenOsrsHiscores) | (1u << ScreenOsrsCombat) |
-      (1u << ScreenOsrsSkills) | (1u << ScreenOsrsBoss);
+      (1u << ScreenOsrsGe) | (1u << ScreenOsrsHiscores) | (1u << ScreenOsrsSkills) |
+      (1u << ScreenOsrsBoss);
   uint16_t screens = SCREENS_DEFAULT;
   bool screenOn(uint8_t index) const {
     return index < ScreenCount && (screens & (1u << index)) != 0;

@@ -310,16 +310,18 @@ void handleRoot() {
           "two minutes). Mixed colors depend on the LED; pure red, green, and blue look best.</div>";
 
   html += "<label>Screens</label><div class='screens'>";
+  // ScreenOsrsCombat is a folded legacy index — skip it in the form.
   const char* screenNames[] = {"Home", "Hourly", "Badge", "WiGLE", "Wardrift", "Stars", "Repos",
-                               "GE", "Hiscores", "Combat", "Skills", "Boss KC"};
+                               "GE", "Combat", "Combat", "Skills", "Boss KC"};
   for (uint8_t i = 0; i < ScreenStatus; i++) {
+    if (i == ScreenOsrsCombat) continue;
     html += "<label><input type='checkbox' name='screen" + String(i) + "' value='1'";
     if (s.screenOn(i)) html += " checked";
     html += "> " + String(screenNames[i]) + "</label>";
   }
   html += "</div><div class='hint'>A tap skips any screen that is off. "
           "Status always stays on. Home stays on if every other box is cleared. "
-          "GE, Hiscores, Combat, Skills, and Boss KC start off until you turn them on.</div>";
+          "GE, Combat, Skills, and Boss KC start off until you turn them on.</div>";
 
   // Home strip: one source, three fields. Field menus are filled by the script.
   html += "<label>Home strip</label><div class='units'>";
@@ -445,15 +447,15 @@ void handleRoot() {
           "The desk reads the star count every 15 minutes. No token needed.</div>";
 
   html += "<h1 style='margin-top:28px;font-size:18px'>Old School RuneScape</h1>"
-          "<div class='sub' style='margin-bottom:10px'>Optional. Turn on GE / Hiscores / Combat / "
-          "Skills / Boss KC under Screens. No Jagex password — public hiscores and GE prices "
-          "only.</div>";
+          "<div class='sub' style='margin-bottom:10px'>Optional. Turn on GE / Combat / Skills / "
+          "Boss KC under Screens. No Jagex password — public hiscores and GE prices only.</div>";
 
   html += "<label for='osrsrsn'>RuneScape name (RSN)</label>"
           "<input type='text' id='osrsrsn' name='osrsrsn' maxlength='12' value='" +
           escapeHtml(s.osrsRsn) + "'>"
-          "<div class='hint'>Used by Hiscores and Boss KC. Type it exactly as in-game, including "
-          "spaces (e.g. <code>Two Toes Tim</code>). Leave blank to skip those pages.</div>";
+          "<div class='hint'>Used by Combat, Skills, and Boss KC. Type it exactly as in-game, "
+          "including spaces (e.g. <code>Two Toes Tim</code>). Leave blank to skip those pages."
+          "</div>";
 
   html += "<label for='osrsmode'>Hiscores mode</label><select id='osrsmode' name='osrsmode'>";
   const char* modeLabels[] = {"Main", "Ironman", "Hardcore", "Ultimate", "Group"};
@@ -494,7 +496,7 @@ void handleRoot() {
   html += "<label for='osrshmin'>Hiscores refresh (minutes)</label>"
           "<input type='text' id='osrshmin' name='osrshmin' maxlength='3' inputmode='numeric' value='" +
           String(s.osrsHiscoresMinutes) + "'>"
-          "<div class='hint'>15–120. Default 30. Shared by Hiscores and Boss KC.</div>";
+          "<div class='hint'>15–120. Default 30. Shared by Combat, Skills, and Boss KC.</div>";
 
   html += "<label>Temperature units</label><div class='units'>";
   html += String("<label><input type='radio' name='units' value='F'") +
@@ -718,6 +720,7 @@ void handleSave() {
   }
   uint16_t screens = 1u << ScreenStatus;
   for (uint8_t i = 0; i < ScreenStatus; i++) {
+    if (i == ScreenOsrsCombat) continue;  // folded into ScreenOsrsHiscores (Combat)
     if (server.hasArg("screen" + String(i))) screens |= 1u << i;
   }
   if ((screens & ~(1u << ScreenStatus)) == 0) screens |= 1u << ScreenHome;

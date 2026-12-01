@@ -34,10 +34,8 @@ ScreenMigrateResult migrateScreens(Preferences& prefs) {
         const bool hadHiscores = (out.screens & (1u << ScreenOsrsHiscores)) != 0;
         out.screens &= ~static_cast<uint16_t>((1u << 9) | (1u << 10));
         if (hadBoss) out.screens |= 1u << ScreenOsrsBoss;
-        // Old desks with Hiscores on get the split Combat + Skills pages too.
-        if (hadHiscores) {
-          out.screens |= (1u << ScreenOsrsCombat) | (1u << ScreenOsrsSkills);
-        }
+        // Old desks with Hiscores on also get Skills (Combat UI is Hiscores bit).
+        if (hadHiscores) out.screens |= 1u << ScreenOsrsSkills;
         Serial.printf("[screens] remapped Boss/Status → Combat/Skills packing\n");
       }
       out.dirty = true;  // stamp scrmig2 even when no bit move was needed
@@ -59,6 +57,12 @@ ScreenMigrateResult migrateScreens(Preferences& prefs) {
   // Legacy all-on values written before OSRS existed should not force OSRS on.
   if (out.screens == 0x00FFu || out.screens == 0x007Fu) {
     out.screens = Settings::SCREENS_DEFAULT;
+    out.dirty = true;
+  }
+  // Fold the short-lived separate Combat bit into Hiscores (now the Combat page).
+  if ((out.screens & (1u << ScreenOsrsCombat)) != 0) {
+    out.screens |= 1u << ScreenOsrsHiscores;
+    out.screens &= ~static_cast<uint16_t>(1u << ScreenOsrsCombat);
     out.dirty = true;
   }
   out.screens |= 1u << ScreenStatus;
@@ -149,15 +153,14 @@ void Settings::load() {
       wipe.putBool("scrmig2", true);
       wipe.remove("screens");  // legacy 8-bit key
       Serial.printf("[screens] saved mask 0x%04x (Combat=%d Skills=%d Boss=%d)\n", screens,
-                    screenOn(ScreenOsrsCombat) ? 1 : 0, screenOn(ScreenOsrsSkills) ? 1 : 0,
+                    screenOn(ScreenOsrsHiscores) ? 1 : 0, screenOn(ScreenOsrsSkills) ? 1 : 0,
                     screenOn(ScreenOsrsBoss) ? 1 : 0);
     }
     wipe.end();
   }
-  Serial.printf("[screens] mask 0x%04x GE=%d HS=%d Combat=%d Skills=%d Boss=%d\n", screens,
+  Serial.printf("[screens] mask 0x%04x GE=%d Combat=%d Skills=%d Boss=%d\n", screens,
                 screenOn(ScreenOsrsGe) ? 1 : 0, screenOn(ScreenOsrsHiscores) ? 1 : 0,
-                screenOn(ScreenOsrsCombat) ? 1 : 0, screenOn(ScreenOsrsSkills) ? 1 : 0,
-                screenOn(ScreenOsrsBoss) ? 1 : 0);
+                screenOn(ScreenOsrsSkills) ? 1 : 0, screenOn(ScreenOsrsBoss) ? 1 : 0);
 }
 
 void Settings::save() const {
