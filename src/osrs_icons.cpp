@@ -55,14 +55,26 @@ void drawOrLetter(TFT_eSPI& tft, int x, int y, int size, const Sprite& sprite, c
                   uint16_t bg, uint16_t muted, uint16_t text) {
   if (size < 8) size = 8;
   if (sprite.pixels && sprite.w > 0 && sprite.h > 0) {
-    const int dx = x + (size - sprite.w) / 2;
-    const int dy = y + (size - sprite.h) / 2;
-    // TFT_eSPI expects byte-swapped RGB565 on this panel; without the swap
-    // inventory sprites read as purple/green noise.
-    const bool prev = tft.getSwapBytes();
-    tft.setSwapBytes(true);
-    tft.pushImage(dx, dy, sprite.w, sprite.h, sprite.pixels);
-    tft.setSwapBytes(prev);
+    // 2× nearest-neighbor when the gutter is at least twice the sprite (GE hero).
+    const int scale = (size >= sprite.w * 2 && size >= sprite.h * 2) ? 2 : 1;
+    const int dw = sprite.w * scale;
+    const int dh = sprite.h * scale;
+    const int dx = x + (size - dw) / 2;
+    const int dy = y + (size - dh) / 2;
+    if (scale == 1) {
+      // pushImage needs byte-swap on this panel; fillRect does not.
+      const bool prev = tft.getSwapBytes();
+      tft.setSwapBytes(true);
+      tft.pushImage(dx, dy, sprite.w, sprite.h, sprite.pixels);
+      tft.setSwapBytes(prev);
+    } else {
+      for (int sy = 0; sy < sprite.h; sy++) {
+        for (int sx = 0; sx < sprite.w; sx++) {
+          const uint16_t c = pgm_read_word(sprite.pixels + sy * sprite.w + sx);
+          tft.fillRect(dx + sx * scale, dy + sy * scale, scale, scale, c);
+        }
+      }
+    }
     return;
   }
   tft.fillRect(x, y, size, size, muted);

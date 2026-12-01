@@ -2,12 +2,17 @@
 //
 // Prefer WeirdGloop multi-id (`id=a|b|c`) when two or more IDs are set; fall
 // back to wiki Real-time Prices per id. Never fetch bulk /latest or /mapping.
+//
+// One-item pages also keep a compact buy-price sparkline (up to 21 points),
+// seeded from the wiki 24h timeseries and refreshed locally like GitHub stars.
 #pragma once
 #include "osrs_helpers.h"
 #include "settings.h"
 
 namespace osrs {
 namespace ge {
+
+constexpr int MAX_HISTORY = 21;
 
 struct Quote {
   uint32_t id = 0;
@@ -28,6 +33,10 @@ const Quote& at(int index);
 bool stale();
 bool loading();
 const String& lastError();
+
+// Sparkline samples for watchlist index, oldest first. Empty until ≥2 points.
+int historyCount(int index);
+int32_t historyPrice(int index, int point);
 
 }  // namespace ge
 }  // namespace osrs

@@ -41,10 +41,9 @@ char initialOf(const char* name) {
   return name[0];
 }
 
-// Clock glyphs are digits / k / M only — never append " GP" or Unicode arrows.
 String clockPrice(int64_t value, bool stale) {
   if (value < 0) return String("-");
-  String t = osrs::compactXp(value);  // same compact rules, no suffix
+  String t = osrs::compactXp(value);
   if (stale) t += "*";
   return t;
 }
@@ -52,68 +51,98 @@ String clockPrice(int64_t value, bool stale) {
 String priceText(const osrs::ge::Quote& q, bool preferLow) {
   const int64_t v = preferLow ? q.low : q.high;
   if (!q.ok || v < 0) return q.ok ? String("-") : String("...");
-  String t = osrs::formatGp(v);  // Medium/Small fonts can draw " GP"
+  String t = osrs::formatGp(v);
   if (q.stale) t += "*";
   return t;
 }
 
-void drawHero(TFT_eSPI& tft, const osrs::ge::Quote& q) {
-  // Roomier 1-item stack: icon+name, one buy price (Clock digits), one sell line.
-  const int icon = 24;
-  const int gutter = icon + 10;
-  const int nameY = 14;
-  const int subY = 42;
-  const int heroY = layout::tall(tft) ? 120 : 100;
-  const int labelY = heroY + 34;
-  const int sellY = labelY + 28;
+uint16_t softAccent() {
+  const uint32_t c = theme::accentRgb();
+  return theme::rgb(((c >> 16) & 0xFF) / 2, ((c >> 8) & 0xFF) / 2, (c & 0xFF) / 2);
+}
 
-  osrs::icons::drawOrLetter(tft, MARGIN, nameY, icon, osrs::icons::item(q.id), initialOf(q.name),
-                            theme::BG, theme::PANEL, theme::TEXT);
+// GitHub-style thin sparkline from stored buy samples.
+void drawTrend(TFT_eSPI& tft, int itemIndex, int top) {
+  const int n = osrs::ge::historyCount(itemIndex);
+  if (n < 2) return;
+  int32_t lo = osrs::ge::historyPrice(itemIndex, 0);
+  int32_t hi = lo;
+  for (int i = 1; i < n; i++) {
+    const int32_t value = osrs::ge::historyPrice(itemIndex, i);
+    if (value < lo) lo = value;
+    if (value > hi) hi = value;
+  }
+
+  const int width = layout::wide(tft) ? 280 : 220;
+  const int height = 28;
+  const int left = (tft.width() - width) / 2;
+  const uint16_t color = softAccent();
+  int lastX = left;
+  int lastY = top + height / 2;
+  for (int i = 0; i < n; i++) {
+    const int x = left + i * (width - 1) / (n - 1);
+    const int32_t value = osrs::ge::historyPrice(itemIndex, i);
+    const int y = hi == lo ? top + height / 2
+                           : top + (height - 1) -
+                                 static_cast<int>((value - lo) * (height - 1LL) / (hi - lo));
+    if (i > 0) tft.drawLine(lastX, lastY, x, y, color);
+    lastX = x;
+    lastY = y;
+  }
+  tft.fillRect(lastX - 1, lastY - 1, 3, 3, theme::accent());
+}
+
+void drawHero(TFT_eSPI& tft, const osrs::ge::Quote& q) {
+  // Icon is the visual center. Name above, buy/sell below, sparkline under that.
+  const int cx = tft.width() / 2;
+  const int iconSize = 48;  // 2× baked 24×24 sprite
+  const int iconY = layout::tall(tft) ? 52 : 40;
 
   fonts::use(tft, fonts::Id::Medium);
-  tft.setTextDatum(TL_DATUM);
+  tft.setTextDatum(TC_DATUM);
   tft.setTextColor(theme::accent(), theme::BG);
-  tft.drawString(fitWidth(tft, q.name, tft.width() - MARGIN - gutter), MARGIN + gutter, nameY + 2);
+  tft.drawString(fitWidth(tft, q.name, tft.width() - 2 * MARGIN), cx, 10);
 
   if (!q.ok) {
     fonts::use(tft, fonts::Id::Tiny);
     tft.setTextColor(theme::MUTED, theme::BG);
     if (osrs::ge::lastError().length()) {
       tft.setTextColor(theme::PINK, theme::BG);
-      tft.drawString(osrs::ge::lastError(), MARGIN, subY);
+      tft.drawString(osrs::ge::lastError(), cx, iconY + iconSize + 8);
     } else if (WiFi.status() != WL_CONNECTED) {
-      tft.drawString("Waiting for Wi-Fi", MARGIN, subY);
+      tft.drawString("Waiting for Wi-Fi", cx, iconY + iconSize + 8);
     } else {
-      tft.drawString("Loading GE...", MARGIN, subY);
+      tft.drawString("Loading GE...", cx, iconY + iconSize + 8);
     }
+    osrs::icons::drawOrLetter(tft, cx - iconSize / 2, iconY, iconSize, osrs::icons::item(q.id),
+                              initialOf(q.name), theme::BG, theme::PANEL, theme::TEXT);
     return;
   }
 
-  if (q.stale) {
-    fonts::use(tft, fonts::Id::Tiny);
-    tft.setTextDatum(TL_DATUM);
-    tft.setTextColor(theme::MUTED, theme::BG);
-    tft.drawString("stale", MARGIN + gutter, subY);
-  }
+  osrs::icons::drawOrLetter(tft, cx - iconSize / 2, iconY, iconSize, osrs::icons::item(q.id),
+                            initialOf(q.name), theme::BG, theme::PANEL, theme::TEXT);
 
+  const int priceY = iconY + iconSize + (layout::tall(tft) ? 28 : 22);
   fonts::use(tft, fonts::Id::Clock);
   tft.setTextDatum(MC_DATUM);
   tft.setTextColor(theme::TEXT, theme::BG);
-  tft.drawString(clockPrice(q.low, q.stale), tft.width() / 2, heroY);
+  tft.drawString(clockPrice(q.low, q.stale), cx, priceY);
 
-  // Single "buy" label (not also on the name band).
   fonts::use(tft, fonts::Id::Tiny);
   tft.setTextDatum(TC_DATUM);
   tft.setTextColor(theme::MUTED, theme::BG);
-  tft.drawString("buy", tft.width() / 2, labelY);
+  tft.drawString("buy", cx, priceY + 30);
 
   if (q.high >= 0) {
     fonts::use(tft, fonts::Id::Small);
     tft.setTextDatum(TC_DATUM);
     tft.setTextColor(theme::MUTED, theme::BG);
-    // Small font has letters — formatGp is fine here. No Unicode Δ arrows.
-    tft.drawString(String("sell ") + osrs::formatGp(q.high), tft.width() / 2, sellY);
+    tft.drawString(String("sell ") + osrs::formatGp(q.high), cx, priceY + 50);
   }
+
+  // Sparkline sits in the lower band (same idea as Stars trendY).
+  const int trendTop = tft.height() - MARGIN - 32;
+  drawTrend(tft, 0, trendTop);
 }
 
 void drawSplit(TFT_eSPI& tft) {
