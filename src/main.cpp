@@ -9,9 +9,11 @@
 //   6. Stars     first GitHub repo, big count and daily line
 //   7. Repos     the list of GitHub repos, once two or more are saved
 //   8. GE        OSRS Grand Exchange watchlist (1–3 items; optional)
-//   9. Hiscores  OSRS total level + focus XP bar (optional)
-//  10. Boss KC   OSRS boss kill counts (optional)
-//  11. Status    settings / Wi-Fi / weather diagnostics
+//   9. Hiscores  OSRS total level hero (optional)
+//  10. Combat    OSRS combat skills (optional)
+//  11. Skills    OSRS non-combat skills (optional)
+//  12. Boss KC   OSRS boss kill counts (optional)
+//  13. Status    settings / Wi-Fi / weather diagnostics
 //
 // Setup happens in two parts:
 //   1. No Wi-Fi saved -> the Wi-Fi portal opens by itself (CYDesk).
@@ -32,10 +34,12 @@
 #include "home_page.h"
 #include "hourly_page.h"
 #include "osrs_boss_page.h"
+#include "osrs_combat_page.h"
 #include "osrs_ge_page.h"
 #include "osrs_ge_service.h"
 #include "osrs_hiscores_page.h"
 #include "osrs_hiscores_service.h"
+#include "osrs_skills_page.h"
 #include "ota.h"
 #include "pages.h"
 #include "pins.h"
@@ -76,6 +80,8 @@ GithubPage githubPage(settings);
 GithubListPage githubListPage(settings);
 OsrsGePage osrsGePage(settings);
 OsrsHiscoresPage osrsHiscoresPage(settings);
+OsrsCombatPage osrsCombatPage(settings);
+OsrsSkillsPage osrsSkillsPage(settings);
 OsrsBossPage osrsBossPage(settings);
 StatusPage statusPage(settings, weather::lastError());
 
@@ -192,6 +198,8 @@ void setup() {
   pages.add(&githubListPage);
   pages.add(&osrsGePage);
   pages.add(&osrsHiscoresPage);
+  pages.add(&osrsCombatPage);
+  pages.add(&osrsSkillsPage);
   pages.add(&osrsBossPage);
   pages.add(&statusPage);
 
@@ -268,9 +276,21 @@ void loop() {
     }
     if (settings.screenOn(ScreenStars) || settings.screenOn(ScreenRepos)) github::update(settings);
     if (settings.screenOn(ScreenOsrsGe)) osrs::ge::update(settings);
-    // Hiscores fetch also feeds Boss KC (and would feed a future Home strip).
-    if (settings.screenOn(ScreenOsrsHiscores) || settings.screenOn(ScreenOsrsBoss)) {
+    // Hiscores fetch feeds Hiscores / Combat / Skills / Boss KC.
+    if (settings.screenOn(ScreenOsrsHiscores) || settings.screenOn(ScreenOsrsCombat) ||
+        settings.screenOn(ScreenOsrsSkills) || settings.screenOn(ScreenOsrsBoss)) {
       osrs::hiscores::update(settings);
+    }
+    // Redraw the visible page when an OSRS fetch finishes (same idea as weather).
+    static uint32_t osrsGeGen = 0;
+    static uint32_t osrsHsGen = 0;
+    if (osrs::ge::generation() != osrsGeGen) {
+      osrsGeGen = osrs::ge::generation();
+      pages.dataChanged();
+    }
+    if (osrs::hiscores::generation() != osrsHsGen) {
+      osrsHsGen = osrs::hiscores::generation();
+      pages.dataChanged();
     }
   } else if (weather::takeChanged()) {
     pages.dataChanged();

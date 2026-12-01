@@ -28,6 +28,8 @@ enum Screen : uint8_t {
   ScreenRepos,
   ScreenOsrsGe,
   ScreenOsrsHiscores,
+  ScreenOsrsCombat,
+  ScreenOsrsSkills,
   ScreenOsrsBoss,
   ScreenStatus,
   ScreenCount
@@ -44,12 +46,12 @@ struct Settings {
   String wardriftUser;     // Wardrift username
   String wardriftPass;     // Wardrift password; never printed
   String githubRepos;      // up to four "owner/repo" lines, public repos
-  // OSRS (optional pages; default off). RSN / mode shared by Hiscores + Boss.
+  // OSRS (optional pages; default off). RSN / mode shared by Hiscores /
+  // Combat / Skills / Boss.
   String osrsRsn;          // ≤12 game chars
   String osrsWatch;        // up to 3 "id,name" lines
   String osrsBosses;       // up to 4 "Activity Name|Short" lines
   uint8_t osrsMode = 0;    // 0 main, 1 IM, 2 HCIM, 3 UIM, 4 GIM
-  uint8_t osrsFocusSkill = 0;  // SkillId; default Attack
   uint8_t osrsGeMinutes = 15;
   uint8_t osrsHiscoresMinutes = 30;
   // When to ask WiGLE, as minutes after local midnight. Default 4:00 AM.
@@ -72,7 +74,8 @@ struct Settings {
   static constexpr uint16_t SCREENS_DEFAULT =
       (((1u << ScreenOsrsGe) - 1u) | (1u << ScreenStatus));
   static constexpr uint16_t SCREENS_OSRS_MASK =
-      (1u << ScreenOsrsGe) | (1u << ScreenOsrsHiscores) | (1u << ScreenOsrsBoss);
+      (1u << ScreenOsrsGe) | (1u << ScreenOsrsHiscores) | (1u << ScreenOsrsCombat) |
+      (1u << ScreenOsrsSkills) | (1u << ScreenOsrsBoss);
   uint16_t screens = SCREENS_DEFAULT;
   bool screenOn(uint8_t index) const {
     return index < ScreenCount && (screens & (1u << index)) != 0;

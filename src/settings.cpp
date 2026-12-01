@@ -3,7 +3,6 @@
 #include <Preferences.h>
 
 #include "home_strip.h"
-#include "osrs_helpers.h"
 #include "theme.h"
 
 namespace {
@@ -14,6 +13,14 @@ uint16_t migrateScreens(Preferences& prefs) {
   // New 16-bit key. Legacy builds stored an 8-bit "screens" with Status in bit 7.
   if (prefs.isKey("scrbits")) {
     uint16_t screens = prefs.getUShort("scrbits", Settings::SCREENS_DEFAULT);
+    // Before Combat/Skills pages: Status lived at index 10, Boss at 9.
+    // New packing inserts Combat@9 and Skills@10, so remap once while the
+    // new high bits are still clear (first boot on this firmware).
+    if ((screens & (1u << 11)) == 0 && (screens & (1u << 12)) == 0) {
+      const bool hadBoss = (screens & (1u << 9)) != 0;
+      screens &= ~static_cast<uint16_t>((1u << 9) | (1u << 10));
+      if (hadBoss) screens |= 1u << ScreenOsrsBoss;
+    }
     screens &= Settings::SCREENS_ALL;
     // Legacy all-on values written before OSRS existed should not force OSRS on.
     if (screens == 0x00FFu || screens == 0x007Fu) {
@@ -63,11 +70,9 @@ void Settings::load() {
   osrsWatch = prefs.isKey("osrswatch") ? prefs.getString("osrswatch", "") : "";
   osrsBosses = prefs.isKey("osrsbosses") ? prefs.getString("osrsbosses", "") : "";
   osrsMode = prefs.isKey("osrsmode") ? prefs.getUChar("osrsmode", 0) : 0;
-  osrsFocusSkill = prefs.isKey("osrsfocus") ? prefs.getUChar("osrsfocus", 0) : 0;
   osrsGeMinutes = prefs.isKey("osrsgemin") ? prefs.getUChar("osrsgemin", 15) : 15;
   osrsHiscoresMinutes = prefs.isKey("osrshmin") ? prefs.getUChar("osrshmin", 30) : 30;
   if (osrsMode > 4) osrsMode = 0;
-  osrsFocusSkill = osrs::clampSkillId(osrsFocusSkill);
   if (osrsGeMinutes < 5) osrsGeMinutes = 5;
   if (osrsGeMinutes > 60) osrsGeMinutes = 60;
   if (osrsHiscoresMinutes < 15) osrsHiscoresMinutes = 15;
@@ -141,7 +146,6 @@ void Settings::save() const {
   prefs.putString("osrswatch", osrsWatch);
   prefs.putString("osrsbosses", osrsBosses);
   prefs.putUChar("osrsmode", osrsMode);
-  prefs.putUChar("osrsfocus", osrsFocusSkill);
   prefs.putUChar("osrsgemin", osrsGeMinutes);
   prefs.putUChar("osrshmin", osrsHiscoresMinutes);
   prefs.remove("blenames");

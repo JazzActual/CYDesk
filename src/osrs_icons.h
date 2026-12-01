@@ -8,9 +8,9 @@ namespace osrs {
 namespace icons {
 
 struct Sprite {
-  const uint16_t* pixels = nullptr;  // RGB565, row-major, PROGMEM
-  int w = 0;
-  int h = 0;
+  const uint16_t* pixels;  // RGB565, row-major, PROGMEM (or nullptr)
+  int w;
+  int h;
 };
 
 // Returns a sprite when a baked icon exists; otherwise pixels == nullptr.

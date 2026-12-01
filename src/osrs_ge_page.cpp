@@ -10,7 +10,7 @@
 #include "theme.h"
 
 namespace {
-constexpr int MARGIN = 14;
+constexpr int MARGIN = 18;
 
 void centerMessage(TFT_eSPI& tft, const char* primary, const char* secondary, uint16_t color) {
   fonts::use(tft, fonts::Id::Small);

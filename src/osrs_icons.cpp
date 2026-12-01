@@ -1,22 +1,63 @@
 #include "osrs_icons.h"
 
+#include <string.h>
+
 #include "fonts.h"
+#include "osrs_icon_data.h"
 #include "theme.h"
 
 namespace osrs {
 namespace icons {
+namespace {
+bool logged = false;
+void logOnce() {
+  if (logged) return;
+  logged = true;
+  size_t skills = 0;
+  for (size_t i = 0; i < data::kSkillCount; i++)
+    if (data::kSkills[i].pixels) skills++;
+  Serial.printf("[osrs-icons] baked skills %u/%u items %u bosses %u\n",
+                static_cast<unsigned>(skills), static_cast<unsigned>(data::kSkillCount),
+                static_cast<unsigned>(data::kItemCount),
+                static_cast<unsigned>(data::kBossCount));
+}
+}  // namespace
 
-Sprite item(uint32_t /*id*/) { return {}; }
-Sprite skill(uint8_t /*skillId*/) { return {}; }
-Sprite boss(const char* /*activityOrLabel*/) { return {}; }
+Sprite item(uint32_t id) {
+  logOnce();
+
+  for (size_t i = 0; i < data::kItemCount; i++) {
+    if (data::kItems[i].id == id) return data::kItems[i].sprite;
+  }
+  return Sprite{nullptr, 0, 0};
+}
+
+Sprite skill(uint8_t skillId) {
+  logOnce();
+  if (skillId >= data::kSkillCount) return Sprite{nullptr, 0, 0};
+  return data::kSkills[skillId];
+}
+
+Sprite boss(const char* activityOrLabel) {
+  logOnce();
+  if (!activityOrLabel || !activityOrLabel[0]) return Sprite{nullptr, 0, 0};
+  for (size_t i = 0; i < data::kBossCount; i++) {
+    const char* key = data::kBosses[i].key;
+    if (!key) continue;
+    if (strcasecmp(activityOrLabel, key) == 0) return data::kBosses[i].sprite;
+    // Allow "Theatre of Blood|ToB" style matches on the activity side.
+    if (strncasecmp(activityOrLabel, key, strlen(key)) == 0) return data::kBosses[i].sprite;
+  }
+  return Sprite{nullptr, 0, 0};
+}
 
 void drawOrLetter(TFT_eSPI& tft, int x, int y, int size, const Sprite& sprite, char letter,
                   uint16_t bg, uint16_t muted, uint16_t text) {
   if (size < 8) size = 8;
   if (sprite.pixels && sprite.w > 0 && sprite.h > 0) {
-    // Center the sprite in the gutter square.
     const int dx = x + (size - sprite.w) / 2;
     const int dy = y + (size - sprite.h) / 2;
+    // ESP32 maps PROGMEM into addressable flash; pushImage reads it fine.
     tft.pushImage(dx, dy, sprite.w, sprite.h, sprite.pixels);
     return;
   }
@@ -29,7 +70,6 @@ void drawOrLetter(TFT_eSPI& tft, int x, int y, int size, const Sprite& sprite, c
   char buf[2] = {letter, '\0'};
   if (letter >= 'a' && letter <= 'z') buf[0] = static_cast<char>(letter - 'a' + 'A');
   tft.drawString(buf, x + size / 2, y + size / 2);
-  // Restore typical draw assumptions for callers.
   tft.setTextColor(text, bg);
 }
 

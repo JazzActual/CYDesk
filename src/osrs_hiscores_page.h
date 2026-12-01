@@ -1,4 +1,4 @@
-// OSRS Hiscores page: total level hero, focus-skill XP bar, four combat skills.
+// OSRS Hiscores page: RSN + combat + total level hero (skills live elsewhere).
 #pragma once
 #include "pages.h"
 #include "settings.h"

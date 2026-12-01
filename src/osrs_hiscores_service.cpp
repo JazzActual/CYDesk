@@ -11,8 +11,11 @@ namespace osrs {
 namespace hiscores {
 namespace {
 
+// setUserAgent() is required (addHeader "User-Agent" is ignored by ESP32
+// HTTPClient). Read the body with getString() so HTTP/1.1 chunked replies from
+// Cloudflare decode before ArduinoJson sees them.
 constexpr const char* UA = "CYDesk-OSRS/0.1 (contact: cydesk.local)";
-constexpr uint32_t HTTP_TIMEOUT_MS = 8000;
+constexpr uint32_t HTTP_TIMEOUT_MS = 12000;
 constexpr uint32_t RETRY_MS = 60 * 1000;
 
 Snapshot snap;
@@ -63,7 +66,6 @@ int skillIndexForName(const char* name) {
   for (uint8_t i = 0; i < SkillCount; i++) {
     if (strcasecmp(name, skillName(i)) == 0) return i;
   }
-  // Wiki / hiscores sometimes say "Runecraft" vs "Runecrafting".
   if (strcasecmp(name, "Runecrafting") == 0) return SkillRunecraft;
   return -1;
 }
@@ -78,9 +80,7 @@ void applyIdentity(const Settings& settings) {
   activeMode = mode;
   activeBosses = settings.osrsBosses;
   bossWantedCount = normalizeBosses(settings.osrsBosses, bossWanted, MAX_BOSSES);
-  // Keep skills if only the boss list changed and we already have a good snapshot.
   if (bossesChanged && snap.ok && activeRsn.length()) {
-    // Drop unmatched activities; next fetch refills. Clear KC rows for now.
     snap.activityCount = 0;
     soon = true;
     epoch++;
@@ -119,7 +119,7 @@ bool wantedBoss(const char* name) {
   return false;
 }
 
-bool parseSnapshot(Stream& stream) {
+bool parseSnapshot(const String& body) {
   JsonDocument filter;
   filter["name"] = true;
   filter["skills"][0]["id"] = true;
@@ -131,12 +131,11 @@ bool parseSnapshot(Stream& stream) {
   filter["activities"][0]["rank"] = true;
   filter["activities"][0]["score"] = true;
 
-  // Hiscores JSON is ~6–7 KB raw; keep a generous filtered document.
   JsonDocument doc;
   const DeserializationError err =
-      deserializeJson(doc, stream, DeserializationOption::Filter(filter));
+      deserializeJson(doc, body, DeserializationOption::Filter(filter));
   if (err || !doc.is<JsonObject>()) {
-    Serial.printf("[osrs-hs] unreadable (%s)\n", err.c_str());
+    Serial.printf("[osrs-hs] unreadable (%s) body %u\n", err.c_str(), body.length());
     return false;
   }
 
@@ -186,12 +185,18 @@ bool parseSnapshot(Stream& stream) {
                              lvl(SkillHitpoints), lvl(SkillRanged), lvl(SkillPrayer),
                              lvl(SkillMagic));
 
+  if (!fresh.overall.present) {
+    Serial.println("[osrs-hs] missing Overall skill in reply");
+    return false;
+  }
+
   snap = fresh;
   return true;
 }
 
 void fetch() {
-  Serial.printf("[osrs-hs] fetching %s (heap %u)\n", activeRsn.c_str(), ESP.getFreeHeap());
+  Serial.printf("[osrs-hs] fetching %s (heap %u max %u)\n", activeRsn.c_str(), ESP.getFreeHeap(),
+                ESP.getMaxAllocHeap());
   if (ESP.getMaxAllocHeap() < 40 * 1024) {
     fail("Not enough memory");
     return;
@@ -204,12 +209,13 @@ void fetch() {
   tls.setInsecure();
   HTTPClient http;
   http.setTimeout(HTTP_TIMEOUT_MS);
-  http.useHTTP10(true);
+  // HTTP/1.1 + getString(): Cloudflare may chunk; getString() reassembles.
+  http.setFollowRedirects(HTTPC_STRICT_FOLLOW_REDIRECTS);
   if (!http.begin(tls, url)) {
     fail("Couldn't load hiscores");
     return;
   }
-  http.addHeader("User-Agent", UA);
+  http.setUserAgent(UA);
   http.addHeader("Accept", "application/json");
 
   const int status = http.GET();
@@ -220,22 +226,29 @@ void fetch() {
     return;
   }
   if (status != 200) {
-    Serial.printf("[osrs-hs] HTTP %d\n", status);
+    Serial.printf("[osrs-hs] HTTP %d (%s)\n", status,
+                  status < 0 ? http.errorToString(status).c_str() : "");
     http.end();
     fail("Couldn't load hiscores");
     return;
   }
 
-  const bool ok = parseSnapshot(http.getStream());
+  const String body = http.getString();
   http.end();
-  if (!ok) {
+  Serial.printf("[osrs-hs] body %u bytes\n", body.length());
+  if (!parseSnapshot(body)) {
     fail("Couldn't load hiscores");
     return;
   }
   error = "";
   epoch++;
-  Serial.printf("[osrs-hs] ok: total %ld combat %d acts %d\n",
-                static_cast<long>(snap.overall.level), snap.combat, snap.activityCount);
+  Serial.printf("[osrs-hs] ok: total %ld combat %d atk %d str %d def %d hp %d acts %d\n",
+                static_cast<long>(snap.overall.level), snap.combat,
+                snap.skills[SkillAttack].present ? snap.skills[SkillAttack].level : -1,
+                snap.skills[SkillStrength].present ? snap.skills[SkillStrength].level : -1,
+                snap.skills[SkillDefence].present ? snap.skills[SkillDefence].level : -1,
+                snap.skills[SkillHitpoints].present ? snap.skills[SkillHitpoints].level : -1,
+                snap.activityCount);
 }
 
 }  // namespace

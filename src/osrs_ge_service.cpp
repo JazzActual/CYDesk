@@ -11,8 +11,12 @@ namespace osrs {
 namespace ge {
 namespace {
 
+// Wiki / WeirdGloop sit behind Cloudflare. ESP32 HTTPClient's addHeader()
+// silently drops "User-Agent"; setUserAgent() is required. Cloudflare also
+// challenges HTTP/1.0 requests — keep HTTP/1.1 and read via getString() so
+// chunked replies decode correctly.
 constexpr const char* UA = "CYDesk-OSRS/0.1 (contact: cydesk.local)";
-constexpr uint32_t HTTP_TIMEOUT_MS = 8000;
+constexpr uint32_t HTTP_TIMEOUT_MS = 10000;
 constexpr uint32_t RETRY_MS = 60 * 1000;
 
 Quote quotes[MAX_WATCH];
@@ -53,7 +57,6 @@ void applyList(const Settings& settings) {
   const int n = normalizeWatchlist(settings.osrsWatch, items, MAX_WATCH);
   Quote next[MAX_WATCH];
   for (int i = 0; i < n; i++) {
-    // Keep last prices when the same id stays on the list.
     for (int j = 0; j < quoteCount; j++) {
       if (quotes[j].id == items[i].id) {
         next[i] = quotes[j];
@@ -74,14 +77,15 @@ void applyList(const Settings& settings) {
 bool beginGet(HTTPClient& http, WiFiClientSecure& tls, const String& url) {
   tls.setInsecure();
   http.setTimeout(HTTP_TIMEOUT_MS);
-  http.useHTTP10(true);
+  // Do NOT useHTTP10: Cloudflare returns a 403 challenge on HTTP/1.0.
+  http.setFollowRedirects(HTTPC_STRICT_FOLLOW_REDIRECTS);
   if (!http.begin(tls, url)) return false;
-  http.addHeader("User-Agent", UA);
+  http.setUserAgent(UA);
   http.addHeader("Accept", "application/json");
   return true;
 }
 
-bool parseWeirdgloop(Stream& stream) {
+bool parseWeirdgloop(const String& body) {
   JsonDocument filter;
   for (int i = 0; i < quoteCount; i++) {
     const String key = String(static_cast<unsigned long>(quotes[i].id));
@@ -91,8 +95,11 @@ bool parseWeirdgloop(Stream& stream) {
   }
   JsonDocument doc;
   const DeserializationError err =
-      deserializeJson(doc, stream, DeserializationOption::Filter(filter));
-  if (err || !doc.is<JsonObject>()) return false;
+      deserializeJson(doc, body, DeserializationOption::Filter(filter));
+  if (err || !doc.is<JsonObject>()) {
+    Serial.printf("[osrs-ge] weirdgloop parse %s\n", err.c_str());
+    return false;
+  }
 
   int got = 0;
   for (int i = 0; i < quoteCount; i++) {
@@ -118,15 +125,18 @@ bool parseWeirdgloop(Stream& stream) {
   return got > 0;
 }
 
-bool parseWikiOne(Stream& stream, int index) {
+bool parseWikiOne(const String& body, int index) {
   const String key = String(static_cast<unsigned long>(quotes[index].id));
   JsonDocument filter;
   filter["data"][key]["high"] = true;
   filter["data"][key]["low"] = true;
   JsonDocument doc;
   const DeserializationError err =
-      deserializeJson(doc, stream, DeserializationOption::Filter(filter));
-  if (err || !doc.is<JsonObject>()) return false;
+      deserializeJson(doc, body, DeserializationOption::Filter(filter));
+  if (err || !doc.is<JsonObject>()) {
+    Serial.printf("[osrs-ge] wiki parse %s\n", err.c_str());
+    return false;
+  }
   JsonObject row = doc["data"][key];
   if (row.isNull()) return false;
   const int64_t high = row["high"].isNull() ? -1 : row["high"].as<int64_t>();
@@ -143,12 +153,13 @@ bool parseWikiOne(Stream& stream, int index) {
 bool fetchWeirdgloop() {
   String ids;
   for (int i = 0; i < quoteCount; i++) {
-    if (i) ids += '|';
+    if (i) ids += "%7C";  // '|' must be encoded for HTTPClient's URL parser
     ids += String(static_cast<unsigned long>(quotes[i].id));
   }
   const String url =
       String("https://api.weirdgloop.org/exchange/history/osrs/latest?id=") + ids;
-  Serial.printf("[osrs-ge] weirdgloop %d ids (heap %u)\n", quoteCount, ESP.getFreeHeap());
+  Serial.printf("[osrs-ge] weirdgloop %d ids (heap %u max %u)\n", quoteCount, ESP.getFreeHeap(),
+                ESP.getMaxAllocHeap());
 
   WiFiClientSecure tls;
   HTTPClient http;
@@ -158,33 +169,36 @@ bool fetchWeirdgloop() {
   }
   const int status = http.GET();
   if (status != 200) {
-    Serial.printf("[osrs-ge] weirdgloop HTTP %d\n", status);
+    Serial.printf("[osrs-ge] weirdgloop HTTP %d (%s)\n", status,
+                  status < 0 ? http.errorToString(status).c_str() : "");
     http.end();
     return false;
   }
-  const bool ok = parseWeirdgloop(http.getStream());
+  const String body = http.getString();
   http.end();
-  return ok;
+  return parseWeirdgloop(body);
 }
 
 bool fetchWikiOne(int index) {
   const String url = String("https://prices.runescape.wiki/api/v2/osrs/latest?id=") +
                      String(static_cast<unsigned long>(quotes[index].id));
-  Serial.printf("[osrs-ge] wiki id %lu (heap %u)\n",
-                static_cast<unsigned long>(quotes[index].id), ESP.getFreeHeap());
+  Serial.printf("[osrs-ge] wiki id %lu (heap %u max %u)\n",
+                static_cast<unsigned long>(quotes[index].id), ESP.getFreeHeap(),
+                ESP.getMaxAllocHeap());
 
   WiFiClientSecure tls;
   HTTPClient http;
   if (!beginGet(http, tls, url)) return false;
   const int status = http.GET();
   if (status != 200) {
-    Serial.printf("[osrs-ge] wiki HTTP %d\n", status);
+    Serial.printf("[osrs-ge] wiki HTTP %d (%s)\n", status,
+                  status < 0 ? http.errorToString(status).c_str() : "");
     http.end();
     return false;
   }
-  const bool ok = parseWikiOne(http.getStream(), index);
+  const String body = http.getString();
   http.end();
-  return ok;
+  return parseWikiOne(body, index);
 }
 
 void markStale() {
@@ -202,20 +216,26 @@ void fetch(const Settings& settings) {
   }
 
   bool any = false;
-  if (quoteCount >= 2) {
-    any = fetchWeirdgloop();
-  }
-  if (!any && quoteCount == 1) {
+  // Wiki first: reliable high/low. WeirdGloop helps when ≥2 ids succeed in one shot.
+  if (quoteCount == 1) {
     any = fetchWikiOne(0);
-  }
-  if (!any) {
-    // Round-robin wiki singles (also covers WeirdGloop failure for multi).
-    for (int n = 0; n < quoteCount; n++) {
-      const int i = (wikiCursor + n) % quoteCount;
-      if (fetchWikiOne(i)) {
-        any = true;
-        wikiCursor = (i + 1) % quoteCount;
-        break;
+  } else if (quoteCount >= 2) {
+    any = fetchWeirdgloop();
+    if (!any) {
+      for (int n = 0; n < quoteCount; n++) {
+        const int i = (wikiCursor + n) % quoteCount;
+        if (fetchWikiOne(i)) {
+          any = true;
+          wikiCursor = (i + 1) % quoteCount;
+          // Fill the rest while heap allows (still one HTTPS at a time from loop).
+          break;
+        }
+      }
+      // Best-effort: finish remaining wiki ids this pass so 2–3 item pages populate.
+      if (any) {
+        for (int i = 0; i < quoteCount; i++) {
+          if (!quotes[i].ok) fetchWikiOne(i);
+        }
       }
     }
   }

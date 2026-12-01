@@ -311,7 +311,7 @@ void handleRoot() {
 
   html += "<label>Screens</label><div class='screens'>";
   const char* screenNames[] = {"Home", "Hourly", "Badge", "WiGLE", "Wardrift", "Stars", "Repos",
-                               "GE", "Hiscores", "Boss KC"};
+                               "GE", "Hiscores", "Combat", "Skills", "Boss KC"};
   for (uint8_t i = 0; i < ScreenStatus; i++) {
     html += "<label><input type='checkbox' name='screen" + String(i) + "' value='1'";
     if (s.screenOn(i)) html += " checked";
@@ -319,7 +319,7 @@ void handleRoot() {
   }
   html += "</div><div class='hint'>A tap skips any screen that is off. "
           "Status always stays on. Home stays on if every other box is cleared. "
-          "GE, Hiscores, and Boss KC start off until you turn them on.</div>";
+          "GE, Hiscores, Combat, Skills, and Boss KC start off until you turn them on.</div>";
 
   // Home strip: one source, three fields. Field menus are filled by the script.
   html += "<label>Home strip</label><div class='units'>";
@@ -445,13 +445,15 @@ void handleRoot() {
           "The desk reads the star count every 15 minutes. No token needed.</div>";
 
   html += "<h1 style='margin-top:28px;font-size:18px'>Old School RuneScape</h1>"
-          "<div class='sub' style='margin-bottom:10px'>Optional. Turn on GE / Hiscores / Boss KC "
-          "under Screens. No Jagex password — public hiscores and GE prices only.</div>";
+          "<div class='sub' style='margin-bottom:10px'>Optional. Turn on GE / Hiscores / Combat / "
+          "Skills / Boss KC under Screens. No Jagex password — public hiscores and GE prices "
+          "only.</div>";
 
   html += "<label for='osrsrsn'>RuneScape name (RSN)</label>"
           "<input type='text' id='osrsrsn' name='osrsrsn' maxlength='12' value='" +
           escapeHtml(s.osrsRsn) + "'>"
-          "<div class='hint'>Used by Hiscores and Boss KC. Leave blank to skip those pages.</div>";
+          "<div class='hint'>Used by Hiscores and Boss KC. Type it exactly as in-game, including "
+          "spaces (e.g. <code>Two Toes Tim</code>). Leave blank to skip those pages.</div>";
 
   html += "<label for='osrsmode'>Hiscores mode</label><select id='osrsmode' name='osrsmode'>";
   const char* modeLabels[] = {"Main", "Ironman", "Hardcore", "Ultimate", "Group"};
@@ -462,21 +464,20 @@ void handleRoot() {
   }
   html += "</select>";
 
-  html += "<label for='osrsfocus'>Focus skill (XP bar)</label><select id='osrsfocus' name='osrsfocus'>";
-  for (uint8_t i = 0; i < osrs::SkillCount; i++) {
-    html += "<option value='" + String(i) + "'";
-    if (s.osrsFocusSkill == i) html += " selected";
-    html += ">" + String(osrs::skillName(i)) + "</option>";
-  }
-  html += "</select>"
-          "<div class='hint'>Shown under total level on Hiscores. Default is Attack.</div>";
-
   html += "<label for='osrswatch'>GE watchlist</label>"
           "<textarea id='osrswatch' name='osrswatch' maxlength='160'>" +
           escapeHtml(s.osrsWatch) + "</textarea>"
           "<div class='hint'>1–3 items, one per line, as <code>id,name</code> "
           "(example: <code>4151,Abyssal whip</code>). Layout grows with the list. "
-          "Extra lines beyond 3 are dropped.</div>";
+          "Extra lines beyond 3 are dropped. "
+          "Look up ids on "
+          "<a href='https://prices.runescape.wiki/osrs' target='_blank' rel='noopener'>"
+          "OSRS Wiki Prices</a> "
+          "(search an item — the number in the URL is the id), "
+          "or on the item’s page on the "
+          "<a href='https://oldschool.runescape.wiki/' target='_blank' rel='noopener'>"
+          "Old School RuneScape Wiki</a> "
+          "(Item ID in the info box).</div>";
 
   html += "<label for='osrsbosses'>Boss KC list</label>"
           "<textarea id='osrsbosses' name='osrsbosses' maxlength='240'>" +
@@ -682,7 +683,6 @@ void handleSave() {
   s.osrsBosses = osrs::normalizeBossesText(server.arg("osrsbosses"));
   s.osrsMode = static_cast<uint8_t>(server.arg("osrsmode").toInt());
   if (s.osrsMode > 4) s.osrsMode = 0;
-  s.osrsFocusSkill = osrs::clampSkillId(static_cast<uint8_t>(server.arg("osrsfocus").toInt()));
   {
     int geMin = server.arg("osrsgemin").toInt();
     if (geMin < 5) geMin = 5;
@@ -748,9 +748,9 @@ void handleSave() {
                 s.petAnimal, s.petMode, hexColor(s.accent).c_str());
   Serial.printf("[web] country=%s led=%s %s %u%%\n", s.country.c_str(), s.ledOn ? "on" : "off",
                 hexColor(s.ledColor).c_str(), s.ledBrightness);
-  Serial.printf("[web] screens: %03x  home-strip: src=%u fields=%u/%u/%u  osrs rsn=%s focus=%u\n",
+  Serial.printf("[web] screens: %04x  home-strip: src=%u fields=%u/%u/%u  osrs rsn=%s\n",
                 s.screens, s.homeStripSource, s.homeStripField[0], s.homeStripField[1],
-                s.homeStripField[2], s.osrsRsn.length() ? "set" : "none", s.osrsFocusSkill);
+                s.homeStripField[2], s.osrsRsn.length() ? "set" : "none");
 
   // "Post/Redirect/Get": send the browser back to the page, so a refresh
   // doesn't submit the form twice.
