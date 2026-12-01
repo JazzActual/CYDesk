@@ -86,8 +86,12 @@ OsrsBossPage osrsBossPage(settings);
 StatusPage statusPage(settings, weather::lastError());
 
 void applyScreens() {
+  Serial.printf("[pages] registered %u (ScreenCount %u)\n", unsigned(pages.count()),
+                unsigned(ScreenCount));
   for (uint8_t i = 0; i < ScreenCount && i < pages.count(); i++) {
-    pages.setEnabled(i, settings.screenOn(i));
+    const bool on = settings.screenOn(i);
+    pages.setEnabled(i, on);
+    if (on) Serial.printf("[pages] on: %u %s\n", i, pages.pageName(i));
   }
   pages.settle();
 }

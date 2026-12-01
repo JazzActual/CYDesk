@@ -69,9 +69,9 @@ void drawGrid(TFT_eSPI& tft, const Settings& settings) {
   auto cell = [&](uint8_t sid, int cx, int bandTop, int bandH) {
     const auto& sk = s.skills[sid];
     const int iconY = bandTop + (bandH - stackH) / 2;
-    osrs::icons::drawOrLetterSoftCircle(tft, cx - icon / 2, iconY, icon, osrs::icons::skill(sid),
-                                        osrs::skillShort(sid)[0], theme::BG, theme::PANEL,
-                                        theme::TEXT);
+    // Dense grid: plain draw (soft-circle is for large GE/Boss heroes).
+    osrs::icons::drawOrLetter(tft, cx - icon / 2, iconY, icon, osrs::icons::skill(sid),
+                              osrs::skillShort(sid)[0], theme::BG, theme::PANEL, theme::TEXT);
     fonts::use(tft, fonts::Id::Small);
     tft.setTextDatum(TC_DATUM);
     tft.setTextColor(theme::TEXT, theme::BG);

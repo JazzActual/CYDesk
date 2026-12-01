@@ -10,42 +10,60 @@ namespace {
 // Preferences groups keys into "namespaces" (max 15 chars). Keys are max 15 chars too.
 constexpr const char* NVS_NAMESPACE = "cydesk";
 
-uint16_t migrateScreens(Preferences& prefs) {
-  // New 16-bit key. Legacy builds stored an 8-bit "screens" with Status in bit 7.
+// One-shot remap from the pre-Combat/Skills packing:
+//   … GE@7 Hiscores@8 Boss@9 Status@10
+// to:
+//   … GE@7 Hiscores@8 Combat@9 Skills@10 Boss@11 Status@12
+// Previous logic remapped whenever bits 11/12 were clear, which also matched
+// "Combat+Skills on, Status not yet persisted" and wiped those pages every boot.
+struct ScreenMigrateResult {
+  uint16_t screens;
+  bool dirty;  // caller should write scrbits + scrmig2 back to NVS
+};
+
+ScreenMigrateResult migrateScreens(Preferences& prefs) {
+  ScreenMigrateResult out{Settings::SCREENS_DEFAULT, false};
+  const bool done = prefs.isKey("scrmig2") && prefs.getBool("scrmig2", false);
+
   if (prefs.isKey("scrbits")) {
-    uint16_t screens = prefs.getUShort("scrbits", Settings::SCREENS_DEFAULT);
-    // Before Combat/Skills pages: Status lived at index 10, Boss at 9.
-    // New packing inserts Combat@9 and Skills@10, so remap once while the
-    // new high bits are still clear (first boot on this firmware).
-    if ((screens & (1u << 11)) == 0 && (screens & (1u << 12)) == 0) {
-      const bool hadBoss = (screens & (1u << 9)) != 0;
-      screens &= ~static_cast<uint16_t>((1u << 9) | (1u << 10));
-      if (hadBoss) screens |= 1u << ScreenOsrsBoss;
+    out.screens = prefs.getUShort("scrbits", Settings::SCREENS_DEFAULT);
+    if (!done) {
+      // First boot on Combat/Skills firmware: Status never lived at bit 12.
+      if ((out.screens & (1u << ScreenStatus)) == 0) {
+        const bool hadBoss = (out.screens & (1u << 9)) != 0;
+        const bool hadHiscores = (out.screens & (1u << ScreenOsrsHiscores)) != 0;
+        out.screens &= ~static_cast<uint16_t>((1u << 9) | (1u << 10));
+        if (hadBoss) out.screens |= 1u << ScreenOsrsBoss;
+        // Old desks with Hiscores on get the split Combat + Skills pages too.
+        if (hadHiscores) {
+          out.screens |= (1u << ScreenOsrsCombat) | (1u << ScreenOsrsSkills);
+        }
+        Serial.printf("[screens] remapped Boss/Status → Combat/Skills packing\n");
+      }
+      out.dirty = true;  // stamp scrmig2 even when no bit move was needed
     }
-    screens &= Settings::SCREENS_ALL;
-    // Legacy all-on values written before OSRS existed should not force OSRS on.
-    if (screens == 0x00FFu || screens == 0x007Fu) {
-      screens = Settings::SCREENS_DEFAULT;
-    }
-    screens |= 1u << ScreenStatus;
-    if ((screens & ~(1u << ScreenStatus)) == 0) screens |= 1u << ScreenHome;
-    return screens;
-  }
-  if (prefs.isKey("screens")) {
+  } else if (prefs.isKey("screens")) {
     const uint8_t legacy = prefs.getUChar("screens", 0xFF);
-    uint16_t screens = 0;
     if (legacy == 0xFF || legacy == 0x7F) {
-      screens = Settings::SCREENS_DEFAULT;
+      out.screens = Settings::SCREENS_DEFAULT;
     } else {
-      // Keep Home..Repos (bits 0–6). Old Status bit 7 is discarded; Status is
-      // forced on at its new index. OSRS bits stay clear (opt-in).
-      screens = static_cast<uint16_t>(legacy & 0x7Fu);
-      screens |= 1u << ScreenStatus;
-      if ((screens & ~(1u << ScreenStatus)) == 0) screens |= 1u << ScreenHome;
+      // Keep Home..Repos (bits 0–6). Old Status bit 7 is discarded.
+      out.screens = static_cast<uint16_t>(legacy & 0x7Fu);
     }
-    return screens;
+    out.dirty = true;
+  } else {
+    out.dirty = !done;
   }
-  return Settings::SCREENS_DEFAULT;
+
+  out.screens &= Settings::SCREENS_ALL;
+  // Legacy all-on values written before OSRS existed should not force OSRS on.
+  if (out.screens == 0x00FFu || out.screens == 0x007Fu) {
+    out.screens = Settings::SCREENS_DEFAULT;
+    out.dirty = true;
+  }
+  out.screens |= 1u << ScreenStatus;
+  if ((out.screens & ~(1u << ScreenStatus)) == 0) out.screens |= 1u << ScreenHome;
+  return out;
 }
 }  // namespace
 
@@ -95,7 +113,8 @@ void Settings::load() {
   ledColor &= 0xFFFFFFu;
   ledBrightness = prefs.isKey("ledbright") ? prefs.getUChar("ledbright", 40) : 40;
   if (ledBrightness < 1 || ledBrightness > 100) ledBrightness = 40;
-  screens = migrateScreens(prefs);
+  const ScreenMigrateResult migrated = migrateScreens(prefs);
+  screens = migrated.screens;
   // Home strip pack (source + three fields). No key yet = never configured =
   // stay Off so fresh installs and upgraded desks without a choice show no
   // strip. A saved pack keeps the user's source (including an explicit Off).
@@ -117,16 +136,28 @@ void Settings::load() {
   const bool dropBadge = prefs.isKey("badge");
   // Nearby-name alerts were removed: Bluetooth left too little memory for HTTPS.
   const bool dropBle = prefs.isKey("blenames");
+  const bool stampScreens = migrated.dirty;
   prefs.end();
-  // Drop a picture address saved by an older version, and any saved name list.
-  // One write, then it's gone.
-  if (dropBadge || dropBle) {
+  // Persist remapped screen bits + one-shot migrate stamp, and drop legacy keys.
+  if (dropBadge || dropBle || stampScreens) {
     Preferences wipe;
     wipe.begin(NVS_NAMESPACE, /*readOnly=*/false);
     if (dropBadge) wipe.remove("badge");
     if (dropBle) wipe.remove("blenames");
+    if (stampScreens) {
+      wipe.putUShort("scrbits", screens);
+      wipe.putBool("scrmig2", true);
+      wipe.remove("screens");  // legacy 8-bit key
+      Serial.printf("[screens] saved mask 0x%04x (Combat=%d Skills=%d Boss=%d)\n", screens,
+                    screenOn(ScreenOsrsCombat) ? 1 : 0, screenOn(ScreenOsrsSkills) ? 1 : 0,
+                    screenOn(ScreenOsrsBoss) ? 1 : 0);
+    }
     wipe.end();
   }
+  Serial.printf("[screens] mask 0x%04x GE=%d HS=%d Combat=%d Skills=%d Boss=%d\n", screens,
+                screenOn(ScreenOsrsGe) ? 1 : 0, screenOn(ScreenOsrsHiscores) ? 1 : 0,
+                screenOn(ScreenOsrsCombat) ? 1 : 0, screenOn(ScreenOsrsSkills) ? 1 : 0,
+                screenOn(ScreenOsrsBoss) ? 1 : 0);
 }
 
 void Settings::save() const {
@@ -159,6 +190,7 @@ void Settings::save() const {
   prefs.putUChar("pet", petAnimal);
   prefs.putUChar("petmode", petMode);
   prefs.putUShort("scrbits", screens);
+  prefs.putBool("scrmig2", true);
   prefs.remove("screens");  // legacy 8-bit key
   prefs.putUInt("accent", accent & 0xFFFFFFu);
   prefs.putBool("ledon", ledOn);

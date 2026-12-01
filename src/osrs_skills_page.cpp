@@ -80,9 +80,8 @@ void drawGrid(TFT_eSPI& tft, const Settings& settings) {
     const auto& sk = s.skills[sid];
 
     const int iconY = cy + (cellH - stackH) / 2;
-    osrs::icons::drawOrLetterSoftCircle(tft, cx - icon / 2, iconY, icon, osrs::icons::skill(sid),
-                                        osrs::skillShort(sid)[0], theme::BG, theme::PANEL,
-                                        theme::TEXT);
+    osrs::icons::drawOrLetter(tft, cx - icon / 2, iconY, icon, osrs::icons::skill(sid),
+                              osrs::skillShort(sid)[0], theme::BG, theme::PANEL, theme::TEXT);
 
     fonts::use(tft, fonts::Id::Small);
     tft.setTextDatum(TC_DATUM);

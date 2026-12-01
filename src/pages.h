@@ -46,6 +46,9 @@ class PageManager {
 
   size_t count() const { return count_; }
   size_t currentIndex() const { return current_; }
+  const char* pageName(size_t index) const {
+    return index < count_ && pages_[index] ? pages_[index]->name() : "?";
+  }
 
  private:
   TFT_eSPI& tft_;
