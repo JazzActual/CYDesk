@@ -86,10 +86,10 @@ void drawGrayVignette(TFT_eSPI& tft, int cx, int cy, int rCore, int rOuter) {
   tft.fillCircle(cx, cy, rCore, kIconGray);
 }
 
-// GitHub-style thin sparkline from stored buy samples.
-void drawTrend(TFT_eSPI& tft, int itemIndex, int top) {
+// GitHub-style thin sparkline from stored buy samples (hero + multi-item rows).
+void drawTrendAt(TFT_eSPI& tft, int itemIndex, int left, int top, int width, int height) {
   const int n = osrs::ge::historyCount(itemIndex);
-  if (n < 2) return;
+  if (n < 2 || width < 8 || height < 6) return;
   int32_t lo = osrs::ge::historyPrice(itemIndex, 0);
   int32_t hi = lo;
   for (int i = 1; i < n; i++) {
@@ -98,9 +98,6 @@ void drawTrend(TFT_eSPI& tft, int itemIndex, int top) {
     if (value > hi) hi = value;
   }
 
-  const int width = layout::wide(tft) ? 280 : 220;
-  const int height = 24;
-  const int left = (tft.width() - width) / 2;
   const uint16_t color = softAccent();
   int lastX = left;
   int lastY = top + height / 2;
@@ -115,6 +112,11 @@ void drawTrend(TFT_eSPI& tft, int itemIndex, int top) {
     lastY = y;
   }
   tft.fillRect(lastX - 1, lastY - 1, 3, 3, theme::accent());
+}
+
+void drawTrend(TFT_eSPI& tft, int itemIndex, int top) {
+  const int width = layout::wide(tft) ? 280 : 220;
+  drawTrendAt(tft, itemIndex, (tft.width() - width) / 2, top, width, 24);
 }
 
 void drawHero(TFT_eSPI& tft, const osrs::ge::Quote& q) {
@@ -182,10 +184,12 @@ void drawHero(TFT_eSPI& tft, const osrs::ge::Quote& q) {
 void drawSplit(TFT_eSPI& tft) {
   const int n = 2;
   const int rowH = (tft.height() - 28) / n;
+  const int sparkH = layout::tall(tft) ? 20 : 16;
   for (int i = 0; i < n; i++) {
     const osrs::ge::Quote& q = osrs::ge::at(i);
     const int y = 16 + i * rowH;
     const int icon = 16;
+    const int textLeft = MARGIN + icon + 8;
     osrs::icons::drawOrLetter(tft, MARGIN, y + 10, icon, osrs::icons::item(q.id), initialOf(q.name),
                               theme::BG, theme::PANEL, theme::TEXT);
 
@@ -196,7 +200,7 @@ void drawSplit(TFT_eSPI& tft) {
     tft.setTextDatum(TL_DATUM);
     tft.setTextColor(theme::accent(), theme::BG);
     const int nameMax = tft.width() - MARGIN - icon - 10 - countW - MARGIN;
-    tft.drawString(fitWidth(tft, q.name, nameMax), MARGIN + icon + 8, y + 8);
+    tft.drawString(fitWidth(tft, q.name, nameMax), textLeft, y + 8);
 
     fonts::use(tft, fonts::Id::Small);
     tft.setTextDatum(TR_DATUM);
@@ -207,7 +211,14 @@ void drawSplit(TFT_eSPI& tft) {
       fonts::use(tft, fonts::Id::Tiny);
       tft.setTextDatum(TL_DATUM);
       tft.setTextColor(theme::MUTED, theme::BG);
-      tft.drawString(osrs::formatGp(q.high), MARGIN + icon + 8, y + 32);
+      tft.drawString(osrs::formatGp(q.high), textLeft, y + 32);
+    }
+
+    // Compact buy sparkline under the sell line (same hist buffer as the hero).
+    const int sparkTop = y + rowH - sparkH - 8;
+    const int sparkW = tft.width() - textLeft - MARGIN;
+    if (sparkTop > y + 44) {
+      drawTrendAt(tft, i, textLeft, sparkTop, sparkW, sparkH);
     }
 
     if (i + 1 < n) {
@@ -219,11 +230,15 @@ void drawSplit(TFT_eSPI& tft) {
 void drawRows(TFT_eSPI& tft) {
   const int n = osrs::ge::count();
   const int rowH = (tft.height() - 28) / n;
+  const int sparkH = layout::tall(tft) ? 16 : 12;
   for (int i = 0; i < n; i++) {
     const osrs::ge::Quote& q = osrs::ge::at(i);
     const int y = 16 + i * rowH;
     const int icon = 16;
-    osrs::icons::drawOrLetter(tft, MARGIN, y + (rowH - icon) / 2, icon, osrs::icons::item(q.id),
+    const int textLeft = MARGIN + icon + 8;
+    // Keep icon + name/price in the upper band; sparkline owns the lower band.
+    const int textBand = rowH - sparkH - 10;
+    osrs::icons::drawOrLetter(tft, MARGIN, y + (textBand - icon) / 2, icon, osrs::icons::item(q.id),
                               initialOf(q.name), theme::BG, theme::PANEL, theme::TEXT);
 
     String count = priceText(q, true);
@@ -233,19 +248,23 @@ void drawRows(TFT_eSPI& tft) {
     tft.setTextDatum(TL_DATUM);
     tft.setTextColor(theme::accent(), theme::BG);
     const int nameMax = tft.width() - MARGIN - icon - 10 - countW - MARGIN;
-    tft.drawString(fitWidth(tft, q.name, nameMax), MARGIN + icon + 8, y + rowH / 2 - 10);
+    tft.drawString(fitWidth(tft, q.name, nameMax), textLeft, y + textBand / 2 - 10);
 
     fonts::use(tft, fonts::Id::Small);
     tft.setTextDatum(TR_DATUM);
     tft.setTextColor(q.ok && !q.stale ? theme::TEXT : theme::MUTED, theme::BG);
-    tft.drawString(count, tft.width() - MARGIN, y + rowH / 2 - 8);
+    tft.drawString(count, tft.width() - MARGIN, y + textBand / 2 - 8);
 
     if (layout::wide(tft) && q.ok && q.high >= 0) {
       fonts::use(tft, fonts::Id::Tiny);
       tft.setTextDatum(TL_DATUM);
       tft.setTextColor(theme::MUTED, theme::BG);
-      tft.drawString(osrs::formatGp(q.high), MARGIN + icon + 8, y + rowH / 2 + 10);
+      tft.drawString(osrs::formatGp(q.high), textLeft, y + textBand / 2 + 10);
     }
+
+    const int sparkTop = y + rowH - sparkH - 4;
+    const int sparkW = tft.width() - textLeft - MARGIN;
+    drawTrendAt(tft, i, textLeft, sparkTop, sparkW, sparkH);
   }
 }
 
