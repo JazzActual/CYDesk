@@ -61,6 +61,27 @@ uint16_t softAccent() {
   return theme::rgb(((c >> 16) & 0xFF) / 2, ((c >> 8) & 0xFF) / 2, (c & 0xFF) / 2);
 }
 
+// Mix accent toward navy BG. weight 0 = BG, 255 = full accent.
+uint16_t glowColor(uint8_t weight) {
+  const uint32_t c = theme::accentRgb();
+  const int ar = (c >> 16) & 0xFF;
+  const int ag = (c >> 8) & 0xFF;
+  const int ab = c & 0xFF;
+  const int br = 0x0a, bg = 0x10, bb = 0x18;
+  return theme::rgb(br + (ar - br) * weight / 255, bg + (ag - bg) * weight / 255,
+                    bb + (ab - bb) * weight / 255);
+}
+
+// Soft ring only — no filled tile. Outer circles fade into BG.
+void drawIconGlow(TFT_eSPI& tft, int cx, int cy, int iconSize) {
+  const int baseR = iconSize / 2 + 2;
+  static const uint8_t kWeights[] = {28, 48, 78, 120};
+  for (int i = 3; i >= 0; i--) {
+    tft.drawCircle(cx, cy, baseR + 1 + i, glowColor(kWeights[i]));
+  }
+  tft.drawCircle(cx, cy, baseR, softAccent());
+}
+
 // GitHub-style thin sparkline from stored buy samples.
 void drawTrend(TFT_eSPI& tft, int itemIndex, int top) {
   const int n = osrs::ge::historyCount(itemIndex);
@@ -74,7 +95,7 @@ void drawTrend(TFT_eSPI& tft, int itemIndex, int top) {
   }
 
   const int width = layout::wide(tft) ? 280 : 220;
-  const int height = 28;
+  const int height = 24;
   const int left = (tft.width() - width) / 2;
   const uint16_t color = softAccent();
   int lastX = left;
@@ -93,17 +114,22 @@ void drawTrend(TFT_eSPI& tft, int itemIndex, int top) {
 }
 
 void drawHero(TFT_eSPI& tft, const osrs::ge::Quote& q) {
-  // Icon is the visual center — large nearest-neighbor scale, no tile/box.
-  // 72 = 3× baked 24 on 320×240; 96 = 4× on taller panels.
+  // Icon is the visual center — large nearest-neighbor scale + soft glow ring
+  // (no filled tile). 72 = 3× baked 24 on 320×240; 96 = 4× on taller panels.
   const int cx = tft.width() / 2;
   const int iconSize = layout::tall(tft) ? 96 : 72;
-  const int iconY = layout::tall(tft) ? 48 : 28;
+  // Glow extends ~6 px past the sprite; keep clear air under the name.
+  const int glowPad = 6;
+  const int iconY = layout::tall(tft) ? 54 : 34;
+  const int iconCy = iconY + iconSize / 2;
+  const int belowIcon = iconY + iconSize + glowPad;
 
   fonts::use(tft, fonts::Id::Medium);
   tft.setTextDatum(TC_DATUM);
   tft.setTextColor(theme::accent(), theme::BG);
   tft.drawString(fitWidth(tft, q.name, tft.width() - 2 * MARGIN), cx, 4);
 
+  drawIconGlow(tft, cx, iconCy, iconSize);
   osrs::icons::drawOrLetter(tft, cx - iconSize / 2, iconY, iconSize, osrs::icons::item(q.id),
                             initialOf(q.name), theme::BG, theme::PANEL, theme::TEXT);
 
@@ -111,7 +137,7 @@ void drawHero(TFT_eSPI& tft, const osrs::ge::Quote& q) {
     fonts::use(tft, fonts::Id::Tiny);
     tft.setTextDatum(TC_DATUM);
     tft.setTextColor(theme::MUTED, theme::BG);
-    const int msgY = iconY + iconSize + 8;
+    const int msgY = belowIcon + 10;
     if (osrs::ge::lastError().length()) {
       tft.setTextColor(theme::PINK, theme::BG);
       tft.drawString(osrs::ge::lastError(), cx, msgY);
@@ -123,7 +149,8 @@ void drawHero(TFT_eSPI& tft, const osrs::ge::Quote& q) {
     return;
   }
 
-  const int priceY = iconY + iconSize + (layout::tall(tft) ? 36 : 30);
+  // Clock is 56 px (MC); its top sits on belowIcon. Sell clears the sparkline.
+  const int priceY = belowIcon + (layout::tall(tft) ? 36 : 28);
   fonts::use(tft, fonts::Id::Clock);
   tft.setTextDatum(MC_DATUM);
   tft.setTextColor(theme::TEXT, theme::BG);
@@ -132,16 +159,16 @@ void drawHero(TFT_eSPI& tft, const osrs::ge::Quote& q) {
   fonts::use(tft, fonts::Id::Tiny);
   tft.setTextDatum(TC_DATUM);
   tft.setTextColor(theme::MUTED, theme::BG);
-  tft.drawString("buy", cx, priceY + 28);
+  tft.drawString("buy", cx, priceY + 26);
 
   if (q.high >= 0) {
     fonts::use(tft, fonts::Id::Small);
     tft.setTextDatum(TC_DATUM);
     tft.setTextColor(theme::MUTED, theme::BG);
-    tft.drawString(String("sell ") + osrs::formatGp(q.high), cx, priceY + 46);
+    tft.drawString(String("sell ") + osrs::formatGp(q.high), cx, priceY + 40);
   }
 
-  const int trendTop = tft.height() - MARGIN - 30;
+  const int trendTop = tft.height() - 14 - 24;
   drawTrend(tft, 0, trendTop);
 }
 
