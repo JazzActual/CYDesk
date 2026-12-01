@@ -3,11 +3,72 @@
 #include <Preferences.h>
 
 #include "home_strip.h"
+#include "osrs_helpers.h"
 #include "theme.h"
 
 namespace {
 // Preferences groups keys into "namespaces" (max 15 chars). Keys are max 15 chars too.
 constexpr const char* NVS_NAMESPACE = "cydesk";
+
+// One-shot remap from the pre-Combat/Skills packing:
+//   … GE@7 Hiscores@8 Boss@9 Status@10
+// to:
+//   … GE@7 Hiscores@8 Combat@9 Skills@10 Boss@11 Status@12
+// Previous logic remapped whenever bits 11/12 were clear, which also matched
+// "Combat+Skills on, Status not yet persisted" and wiped those pages every boot.
+struct ScreenMigrateResult {
+  uint16_t screens;
+  bool dirty;  // caller should write scrbits + scrmig2 back to NVS
+};
+
+ScreenMigrateResult migrateScreens(Preferences& prefs) {
+  ScreenMigrateResult out{Settings::SCREENS_DEFAULT, false};
+  const bool done = prefs.isKey("scrmig2") && prefs.getBool("scrmig2", false);
+
+  if (prefs.isKey("scrbits")) {
+    out.screens = prefs.getUShort("scrbits", Settings::SCREENS_DEFAULT);
+    if (!done) {
+      // First boot on Combat/Skills firmware: Status never lived at bit 12.
+      if ((out.screens & (1u << ScreenStatus)) == 0) {
+        const bool hadBoss = (out.screens & (1u << 9)) != 0;
+        const bool hadHiscores = (out.screens & (1u << ScreenOsrsHiscores)) != 0;
+        out.screens &= ~static_cast<uint16_t>((1u << 9) | (1u << 10));
+        if (hadBoss) out.screens |= 1u << ScreenOsrsBoss;
+        // Old desks with Hiscores on also get Skills (Combat UI is Hiscores bit).
+        if (hadHiscores) out.screens |= 1u << ScreenOsrsSkills;
+        Serial.printf("[screens] remapped Boss/Status → Combat/Skills packing\n");
+      }
+      out.dirty = true;  // stamp scrmig2 even when no bit move was needed
+    }
+  } else if (prefs.isKey("screens")) {
+    const uint8_t legacy = prefs.getUChar("screens", 0xFF);
+    if (legacy == 0xFF || legacy == 0x7F) {
+      out.screens = Settings::SCREENS_DEFAULT;
+    } else {
+      // Keep Home..Repos (bits 0–6). Old Status bit 7 is discarded.
+      out.screens = static_cast<uint16_t>(legacy & 0x7Fu);
+    }
+    out.dirty = true;
+  } else {
+    out.dirty = !done;
+  }
+
+  out.screens &= Settings::SCREENS_ALL;
+  // Legacy all-on values written before OSRS existed should not force OSRS on.
+  if (out.screens == 0x00FFu || out.screens == 0x007Fu) {
+    out.screens = Settings::SCREENS_DEFAULT;
+    out.dirty = true;
+  }
+  // Fold the short-lived separate Combat bit into Hiscores (now the Combat page).
+  if ((out.screens & (1u << ScreenOsrsCombat)) != 0) {
+    out.screens |= 1u << ScreenOsrsHiscores;
+    out.screens &= ~static_cast<uint16_t>(1u << ScreenOsrsCombat);
+    out.dirty = true;
+  }
+  out.screens |= 1u << ScreenStatus;
+  if ((out.screens & ~(1u << ScreenStatus)) == 0) out.screens |= 1u << ScreenHome;
+  return out;
+}
 }  // namespace
 
 void Settings::load() {
@@ -28,6 +89,19 @@ void Settings::load() {
   wardriftUser = prefs.isKey("warduser") ? prefs.getString("warduser", "") : "";
   wardriftPass = prefs.isKey("wardpass") ? prefs.getString("wardpass", "") : "";
   githubRepos = prefs.isKey("ghrepos") ? prefs.getString("ghrepos", "") : "";
+  osrsRsn = prefs.isKey("osrsrsn") ? prefs.getString("osrsrsn", "") : "";
+  osrsWatch = prefs.isKey("osrswatch") ? prefs.getString("osrswatch", "") : "";
+  // Cap at MAX_BOSSES (3) so a older 4-line NVS list trims on load.
+  osrsBosses = osrs::normalizeBossesText(prefs.isKey("osrsbosses") ? prefs.getString("osrsbosses", "")
+                                                                  : "");
+  osrsMode = prefs.isKey("osrsmode") ? prefs.getUChar("osrsmode", 0) : 0;
+  osrsGeMinutes = prefs.isKey("osrsgemin") ? prefs.getUChar("osrsgemin", 15) : 15;
+  osrsHiscoresMinutes = prefs.isKey("osrshmin") ? prefs.getUChar("osrshmin", 30) : 30;
+  if (osrsMode > 4) osrsMode = 0;
+  if (osrsGeMinutes < 5) osrsGeMinutes = 5;
+  if (osrsGeMinutes > 60) osrsGeMinutes = 60;
+  if (osrsHiscoresMinutes < 15) osrsHiscoresMinutes = 15;
+  if (osrsHiscoresMinutes > 120) osrsHiscoresMinutes = 120;
   wigleMinute = prefs.isKey("wiglmin") ? prefs.getUShort("wiglmin", 4 * 60) : 4 * 60;
   if (wigleMinute > 23 * 60 + 59) wigleMinute = 4 * 60;
   fahrenheit = prefs.getBool("fahrenheit", true);
@@ -43,12 +117,8 @@ void Settings::load() {
   ledColor &= 0xFFFFFFu;
   ledBrightness = prefs.isKey("ledbright") ? prefs.getUChar("ledbright", 40) : 40;
   if (ledBrightness < 1 || ledBrightness > 100) ledBrightness = 40;
-  screens = prefs.isKey("screens") ? prefs.getUChar("screens", SCREENS_ALL) : SCREENS_ALL;
-  screens &= SCREENS_ALL;
-  // The build before Repos stored "all on" as 0x7F, with Status in bit 6.
-  if (screens == 0x7F) screens = SCREENS_ALL;
-  screens |= 1u << ScreenStatus;
-  if ((screens & ~(1u << ScreenStatus)) == 0) screens |= 1u << ScreenHome;
+  const ScreenMigrateResult migrated = migrateScreens(prefs);
+  screens = migrated.screens;
   // Home strip pack (source + three fields). No key yet = never configured =
   // stay Off so fresh installs and upgraded desks without a choice show no
   // strip. A saved pack keeps the user's source (including an explicit Off).
@@ -70,16 +140,27 @@ void Settings::load() {
   const bool dropBadge = prefs.isKey("badge");
   // Nearby-name alerts were removed: Bluetooth left too little memory for HTTPS.
   const bool dropBle = prefs.isKey("blenames");
+  const bool stampScreens = migrated.dirty;
   prefs.end();
-  // Drop a picture address saved by an older version, and any saved name list.
-  // One write, then it's gone.
-  if (dropBadge || dropBle) {
+  // Persist remapped screen bits + one-shot migrate stamp, and drop legacy keys.
+  if (dropBadge || dropBle || stampScreens) {
     Preferences wipe;
     wipe.begin(NVS_NAMESPACE, /*readOnly=*/false);
     if (dropBadge) wipe.remove("badge");
     if (dropBle) wipe.remove("blenames");
+    if (stampScreens) {
+      wipe.putUShort("scrbits", screens);
+      wipe.putBool("scrmig2", true);
+      wipe.remove("screens");  // legacy 8-bit key
+      Serial.printf("[screens] saved mask 0x%04x (Combat=%d Skills=%d Boss=%d)\n", screens,
+                    screenOn(ScreenOsrsHiscores) ? 1 : 0, screenOn(ScreenOsrsSkills) ? 1 : 0,
+                    screenOn(ScreenOsrsBoss) ? 1 : 0);
+    }
     wipe.end();
   }
+  Serial.printf("[screens] mask 0x%04x GE=%d Combat=%d Skills=%d Boss=%d\n", screens,
+                screenOn(ScreenOsrsGe) ? 1 : 0, screenOn(ScreenOsrsHiscores) ? 1 : 0,
+                screenOn(ScreenOsrsSkills) ? 1 : 0, screenOn(ScreenOsrsBoss) ? 1 : 0);
 }
 
 void Settings::save() const {
@@ -98,6 +179,12 @@ void Settings::save() const {
   prefs.putString("warduser", wardriftUser);
   prefs.putString("wardpass", wardriftPass);
   prefs.putString("ghrepos", githubRepos);
+  prefs.putString("osrsrsn", osrsRsn);
+  prefs.putString("osrswatch", osrsWatch);
+  prefs.putString("osrsbosses", osrs::normalizeBossesText(osrsBosses));
+  prefs.putUChar("osrsmode", osrsMode);
+  prefs.putUChar("osrsgemin", osrsGeMinutes);
+  prefs.putUChar("osrshmin", osrsHiscoresMinutes);
   prefs.remove("blenames");
   prefs.remove("wardkey");  // an upload key cannot read the dashboard
   prefs.putUShort("wiglmin", wigleMinute);
@@ -105,7 +192,9 @@ void Settings::save() const {
   prefs.putBool("clock24h", clock24h);
   prefs.putUChar("pet", petAnimal);
   prefs.putUChar("petmode", petMode);
-  prefs.putUChar("screens", screens);
+  prefs.putUShort("scrbits", screens);
+  prefs.putBool("scrmig2", true);
+  prefs.remove("screens");  // legacy 8-bit key
   prefs.putUInt("accent", accent & 0xFFFFFFu);
   prefs.putBool("ledon", ledOn);
   prefs.putUInt("ledcolor", ledColor & 0xFFFFFFu);

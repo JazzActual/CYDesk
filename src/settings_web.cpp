@@ -8,6 +8,7 @@
 #include "github_service.h"
 #include "home_strip.h"
 #include "location.h"
+#include "osrs_helpers.h"
 #include "ota.h"
 #include "rgb_led.h"
 #include "theme.h"
@@ -309,14 +310,18 @@ void handleRoot() {
           "two minutes). Mixed colors depend on the LED; pure red, green, and blue look best.</div>";
 
   html += "<label>Screens</label><div class='screens'>";
-  const char* screenNames[] = {"Home", "Hourly", "Badge", "WiGLE", "Wardrift", "Stars", "Repos"};
+  // ScreenOsrsCombat is a folded legacy index — skip it in the form.
+  const char* screenNames[] = {"Home", "Hourly", "Badge", "WiGLE", "Wardrift", "Stars", "Repos",
+                               "GE", "Combat", "Combat", "Skills", "Boss KC"};
   for (uint8_t i = 0; i < ScreenStatus; i++) {
+    if (i == ScreenOsrsCombat) continue;
     html += "<label><input type='checkbox' name='screen" + String(i) + "' value='1'";
     if (s.screenOn(i)) html += " checked";
     html += "> " + String(screenNames[i]) + "</label>";
   }
   html += "</div><div class='hint'>A tap skips any screen that is off. "
-          "Status always stays on. Home stays on if every other box is cleared.</div>";
+          "Status always stays on. Home stays on if every other box is cleared. "
+          "GE, Combat, Skills, and Boss KC start off until you turn them on.</div>";
 
   // Home strip: one source, three fields. Field menus are filled by the script.
   html += "<label>Home strip</label><div class='units'>";
@@ -440,6 +445,58 @@ void handleRoot() {
           escapeHtml(s.githubRepos) + "</textarea>"
           "<div class='hint'>Up to four public repos, one per line, as owner/repo. "
           "The desk reads the star count every 15 minutes. No token needed.</div>";
+
+  html += "<h1 style='margin-top:28px;font-size:18px'>Old School RuneScape</h1>"
+          "<div class='sub' style='margin-bottom:10px'>Optional. Turn on GE / Combat / Skills / "
+          "Boss KC under Screens. No Jagex password — public hiscores and GE prices only.</div>";
+
+  html += "<label for='osrsrsn'>RuneScape name (RSN)</label>"
+          "<input type='text' id='osrsrsn' name='osrsrsn' maxlength='12' value='" +
+          escapeHtml(s.osrsRsn) + "'>"
+          "<div class='hint'>Used by Combat, Skills, and Boss KC. Type it exactly as in-game, "
+          "including spaces (e.g. <code>Two Toes Tim</code>). Leave blank to skip those pages."
+          "</div>";
+
+  html += "<label for='osrsmode'>Hiscores mode</label><select id='osrsmode' name='osrsmode'>";
+  const char* modeLabels[] = {"Main", "Ironman", "Hardcore", "Ultimate", "Group"};
+  for (uint8_t m = 0; m <= 4; m++) {
+    html += "<option value='" + String(m) + "'";
+    if (s.osrsMode == m) html += " selected";
+    html += ">" + String(modeLabels[m]) + "</option>";
+  }
+  html += "</select>";
+
+  html += "<label for='osrswatch'>GE watchlist</label>"
+          "<textarea id='osrswatch' name='osrswatch' maxlength='160'>" +
+          escapeHtml(s.osrsWatch) + "</textarea>"
+          "<div class='hint'>1–3 items, one per line, as <code>id,name</code> "
+          "(example: <code>4151,Abyssal whip</code>). Layout grows with the list. "
+          "Extra lines beyond 3 are dropped. "
+          "Look up ids on "
+          "<a href='https://prices.runescape.wiki/osrs' target='_blank' rel='noopener'>"
+          "OSRS Wiki Prices</a> "
+          "(search an item — the number in the URL is the id), "
+          "or on the item’s page on the "
+          "<a href='https://oldschool.runescape.wiki/' target='_blank' rel='noopener'>"
+          "Old School RuneScape Wiki</a> "
+          "(Item ID in the info box).</div>";
+
+  html += "<label for='osrsbosses'>Boss KC list</label>"
+          "<textarea id='osrsbosses' name='osrsbosses' maxlength='240'>" +
+          escapeHtml(s.osrsBosses) + "</textarea>"
+          "<div class='hint'>Up to 3 lines as <code>Activity Name|Short</code> "
+          "(example: <code>Theatre of Blood|ToB</code>). Match the official hiscores "
+          "activity name. Common: Zulrah, Vorkath, Chambers of Xeric, Tombs of Amascut.</div>";
+
+  html += "<label for='osrsgemin'>GE refresh (minutes)</label>"
+          "<input type='text' id='osrsgemin' name='osrsgemin' maxlength='3' inputmode='numeric' value='" +
+          String(s.osrsGeMinutes) + "'>"
+          "<div class='hint'>5–60. Default 15.</div>";
+
+  html += "<label for='osrshmin'>Hiscores refresh (minutes)</label>"
+          "<input type='text' id='osrshmin' name='osrshmin' maxlength='3' inputmode='numeric' value='" +
+          String(s.osrsHiscoresMinutes) + "'>"
+          "<div class='hint'>15–120. Default 30. Shared by Combat, Skills, and Boss KC.</div>";
 
   html += "<label>Temperature units</label><div class='units'>";
   html += String("<label><input type='radio' name='units' value='F'") +
@@ -623,6 +680,23 @@ void handleSave() {
     s.wardriftPass = wardriftPass;
   }
   s.githubRepos = github::normalizeRepos(server.arg("ghrepos"));
+  s.osrsRsn = osrs::sanitizeRsn(server.arg("osrsrsn"));
+  s.osrsWatch = osrs::normalizeWatchlistText(server.arg("osrswatch"));
+  s.osrsBosses = osrs::normalizeBossesText(server.arg("osrsbosses"));
+  s.osrsMode = static_cast<uint8_t>(server.arg("osrsmode").toInt());
+  if (s.osrsMode > 4) s.osrsMode = 0;
+  {
+    int geMin = server.arg("osrsgemin").toInt();
+    if (geMin < 5) geMin = 5;
+    if (geMin > 60) geMin = 60;
+    s.osrsGeMinutes = static_cast<uint8_t>(geMin);
+  }
+  {
+    int hsMin = server.arg("osrshmin").toInt();
+    if (hsMin < 15) hsMin = 15;
+    if (hsMin > 120) hsMin = 120;
+    s.osrsHiscoresMinutes = static_cast<uint8_t>(hsMin);
+  }
   s.fahrenheit = server.arg("units") != "C";
   s.clock24h = server.arg("clock") == "24";
   const String mode = server.arg("petmode");
@@ -644,8 +718,9 @@ void handleSave() {
     const long bright = server.arg("ledbright").toInt();
     if (bright >= 1 && bright <= 100) s.ledBrightness = static_cast<uint8_t>(bright);
   }
-  uint8_t screens = 1u << ScreenStatus;
+  uint16_t screens = 1u << ScreenStatus;
   for (uint8_t i = 0; i < ScreenStatus; i++) {
+    if (i == ScreenOsrsCombat) continue;  // folded into ScreenOsrsHiscores (Combat)
     if (server.hasArg("screen" + String(i))) screens |= 1u << i;
   }
   if ((screens & ~(1u << ScreenStatus)) == 0) screens |= 1u << ScreenHome;
@@ -676,8 +751,9 @@ void handleSave() {
                 s.petAnimal, s.petMode, hexColor(s.accent).c_str());
   Serial.printf("[web] country=%s led=%s %s %u%%\n", s.country.c_str(), s.ledOn ? "on" : "off",
                 hexColor(s.ledColor).c_str(), s.ledBrightness);
-  Serial.printf("[web] screens: %02x  home-strip: src=%u fields=%u/%u/%u\n", s.screens,
-                s.homeStripSource, s.homeStripField[0], s.homeStripField[1], s.homeStripField[2]);
+  Serial.printf("[web] screens: %04x  home-strip: src=%u fields=%u/%u/%u  osrs rsn=%s\n",
+                s.screens, s.homeStripSource, s.homeStripField[0], s.homeStripField[1],
+                s.homeStripField[2], s.osrsRsn.length() ? "set" : "none");
 
   // "Post/Redirect/Get": send the browser back to the page, so a refresh
   // doesn't submit the form twice.

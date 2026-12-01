@@ -25,7 +25,7 @@ class Page {
 
 class PageManager {
  public:
-  static constexpr size_t MAX_PAGES = 8;
+  static constexpr size_t MAX_PAGES = 13;
 
   explicit PageManager(TFT_eSPI& tft) : tft_(tft) {}
 
@@ -46,6 +46,9 @@ class PageManager {
 
   size_t count() const { return count_; }
   size_t currentIndex() const { return current_; }
+  const char* pageName(size_t index) const {
+    return index < count_ && pages_[index] ? pages_[index]->name() : "?";
+  }
 
  private:
   TFT_eSPI& tft_;

@@ -8,7 +8,12 @@
 //   5. Wardrift  character level and wardrive counts
 //   6. Stars     first GitHub repo, big count and daily line
 //   7. Repos     the list of GitHub repos, once two or more are saved
-//   8. Status    settings / Wi-Fi / weather diagnostics
+//   8. GE        OSRS Grand Exchange watchlist (1–3 items; optional)
+//   9. Combat    OSRS combat level + combat skills (optional; bit ScreenOsrsHiscores)
+//  10. (folded)  legacy Combat index — always off
+//  11. Skills    OSRS all skills + total level (optional)
+//  12. Boss KC   OSRS boss kill counts (optional)
+//  13. Status    settings / Wi-Fi / weather diagnostics
 //
 // Setup happens in two parts:
 //   1. No Wi-Fi saved -> the Wi-Fi portal opens by itself (CYDesk).
@@ -16,7 +21,7 @@
 //   2. On the home Wi-Fi, the board serves a settings page at
 //      http://cydesk.local for name, country + postal code, WeatherAPI key,
 //      WDGWars key, WiGLE login, Wardrift username and password, GitHub
-//      repos, units, and the rear RGB LED color.
+//      repos, OSRS, units, and the rear RGB LED color.
 
 #include <Arduino.h>
 #include <TFT_eSPI.h>
@@ -28,6 +33,13 @@
 #include "github_service.h"
 #include "home_page.h"
 #include "hourly_page.h"
+#include "osrs_boss_page.h"
+#include "osrs_combat_page.h"
+#include "osrs_ge_page.h"
+#include "osrs_ge_service.h"
+#include "osrs_hiscores_page.h"
+#include "osrs_hiscores_service.h"
+#include "osrs_skills_page.h"
 #include "ota.h"
 #include "pages.h"
 #include "pins.h"
@@ -66,11 +78,21 @@ WiglePage wiglePage(settings);
 WardriftPage wardriftPage(settings);
 GithubPage githubPage(settings);
 GithubListPage githubListPage(settings);
+OsrsGePage osrsGePage(settings);
+OsrsHiscoresPage osrsHiscoresPage(settings);
+OsrsCombatPage osrsCombatPage(settings);
+OsrsSkillsPage osrsSkillsPage(settings);
+OsrsBossPage osrsBossPage(settings);
 StatusPage statusPage(settings, weather::lastError());
 
 void applyScreens() {
+  Serial.printf("[pages] registered %u (ScreenCount %u)\n", unsigned(pages.count()),
+                unsigned(ScreenCount));
   for (uint8_t i = 0; i < ScreenCount && i < pages.count(); i++) {
-    pages.setEnabled(i, settings.screenOn(i));
+    // ScreenOsrsCombat is folded into the Hiscores/Combat page — never enable it.
+    const bool on = (i == ScreenOsrsCombat) ? false : settings.screenOn(i);
+    pages.setEnabled(i, on);
+    if (on) Serial.printf("[pages] on: %u %s\n", i, pages.pageName(i));
   }
   pages.settle();
 }
@@ -115,6 +137,8 @@ void serviceSettingsPage() {
     wigle::prepare(settings);
     wardrift::prepare(settings);
     github::prepare(settings);
+    osrs::ge::prepare(settings);
+    osrs::hiscores::prepare(settings);
     rgb_led::apply(settings);  // saved LED color (also ends a live preview)
     applyScreens();
     pages.redraw();
@@ -177,6 +201,11 @@ void setup() {
   pages.add(&wardriftPage);
   pages.add(&githubPage);
   pages.add(&githubListPage);
+  pages.add(&osrsGePage);
+  pages.add(&osrsHiscoresPage);
+  pages.add(&osrsCombatPage);
+  pages.add(&osrsSkillsPage);
+  pages.add(&osrsBossPage);
   pages.add(&statusPage);
 
   settings.load();
@@ -231,7 +260,7 @@ void loop() {
   rgb_led::handle();
   ota::handle();
   // One download at a time: weather, then WDGWars, then WiGLE, then Wardrift,
-  // then one GitHub repo.
+  // then one GitHub repo, then OSRS GE / hiscores.
   if (networkReady) {
     const bool wantWeather = settings.screenOn(ScreenHome) || settings.screenOn(ScreenHourly) ||
                              settings.screenOn(ScreenStatus);
@@ -251,6 +280,23 @@ void loop() {
       wardrift::update(settings);
     }
     if (settings.screenOn(ScreenStars) || settings.screenOn(ScreenRepos)) github::update(settings);
+    if (settings.screenOn(ScreenOsrsGe)) osrs::ge::update(settings);
+    // Hiscores fetch feeds Combat / Skills / Boss KC.
+    if (settings.screenOn(ScreenOsrsHiscores) || settings.screenOn(ScreenOsrsSkills) ||
+        settings.screenOn(ScreenOsrsBoss)) {
+      osrs::hiscores::update(settings);
+    }
+    // Redraw the visible page when an OSRS fetch finishes (same idea as weather).
+    static uint32_t osrsGeGen = 0;
+    static uint32_t osrsHsGen = 0;
+    if (osrs::ge::generation() != osrsGeGen) {
+      osrsGeGen = osrs::ge::generation();
+      pages.dataChanged();
+    }
+    if (osrs::hiscores::generation() != osrsHsGen) {
+      osrsHsGen = osrs::hiscores::generation();
+      pages.dataChanged();
+    }
   } else if (weather::takeChanged()) {
     pages.dataChanged();
   }
