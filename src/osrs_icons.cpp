@@ -55,8 +55,11 @@ void drawOrLetter(TFT_eSPI& tft, int x, int y, int size, const Sprite& sprite, c
                   uint16_t bg, uint16_t muted, uint16_t text) {
   if (size < 8) size = 8;
   if (sprite.pixels && sprite.w > 0 && sprite.h > 0) {
-    // 2× nearest-neighbor when the gutter is at least twice the sprite (GE hero).
-    const int scale = (size >= sprite.w * 2 && size >= sprite.h * 2) ? 2 : 1;
+    // Integer nearest-neighbor upscale into the gutter (GE hero uses 3×/4×).
+    int scale = size / sprite.w;
+    const int scaleH = size / sprite.h;
+    if (scaleH < scale) scale = scaleH;
+    if (scale < 1) scale = 1;
     const int dw = sprite.w * scale;
     const int dh = sprite.h * scale;
     const int dx = x + (size - dw) / 2;

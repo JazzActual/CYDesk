@@ -93,36 +93,47 @@ void drawTrend(TFT_eSPI& tft, int itemIndex, int top) {
 }
 
 void drawHero(TFT_eSPI& tft, const osrs::ge::Quote& q) {
-  // Icon is the visual center. Name above, buy/sell below, sparkline under that.
+  // Icon is the visual center on a light tile (hard edges OK — try for contrast).
+  // 72 = 3× baked 24 on 320×240; 96 = 4× on taller panels.
   const int cx = tft.width() / 2;
-  const int iconSize = 48;  // 2× baked 24×24 sprite
-  const int iconY = layout::tall(tft) ? 52 : 40;
+  const int iconSize = layout::tall(tft) ? 96 : 72;
+  const int tilePad = 6;
+  const int tile = iconSize + tilePad * 2;
+  const int iconY = layout::tall(tft) ? 48 : 26;
+  // Warm parchment — contrasts navy BG and dark inventory art.
+  constexpr uint16_t TILE = theme::rgb(0xE6, 0xDE, 0xC8);
 
   fonts::use(tft, fonts::Id::Medium);
   tft.setTextDatum(TC_DATUM);
   tft.setTextColor(theme::accent(), theme::BG);
-  tft.drawString(fitWidth(tft, q.name, tft.width() - 2 * MARGIN), cx, 10);
+  tft.drawString(fitWidth(tft, q.name, tft.width() - 2 * MARGIN), cx, 4);
+
+  const int tileX = cx - tile / 2;
+  const int tileY = iconY - tilePad;
+  tft.fillRect(tileX, tileY, tile, tile, TILE);
+  tft.drawRect(tileX, tileY, tile, tile, theme::MUTED);
+
+  osrs::icons::drawOrLetter(tft, cx - iconSize / 2, iconY, iconSize, osrs::icons::item(q.id),
+                            initialOf(q.name), TILE, theme::PANEL, theme::TEXT);
 
   if (!q.ok) {
     fonts::use(tft, fonts::Id::Tiny);
+    tft.setTextDatum(TC_DATUM);
     tft.setTextColor(theme::MUTED, theme::BG);
+    const int msgY = tileY + tile + 8;
     if (osrs::ge::lastError().length()) {
       tft.setTextColor(theme::PINK, theme::BG);
-      tft.drawString(osrs::ge::lastError(), cx, iconY + iconSize + 8);
+      tft.drawString(osrs::ge::lastError(), cx, msgY);
     } else if (WiFi.status() != WL_CONNECTED) {
-      tft.drawString("Waiting for Wi-Fi", cx, iconY + iconSize + 8);
+      tft.drawString("Waiting for Wi-Fi", cx, msgY);
     } else {
-      tft.drawString("Loading GE...", cx, iconY + iconSize + 8);
+      tft.drawString("Loading GE...", cx, msgY);
     }
-    osrs::icons::drawOrLetter(tft, cx - iconSize / 2, iconY, iconSize, osrs::icons::item(q.id),
-                              initialOf(q.name), theme::BG, theme::PANEL, theme::TEXT);
     return;
   }
 
-  osrs::icons::drawOrLetter(tft, cx - iconSize / 2, iconY, iconSize, osrs::icons::item(q.id),
-                            initialOf(q.name), theme::BG, theme::PANEL, theme::TEXT);
-
-  const int priceY = iconY + iconSize + (layout::tall(tft) ? 28 : 22);
+  // Price band under the tile; Clock is ~56 px tall (MC).
+  const int priceY = tileY + tile + (layout::tall(tft) ? 36 : 30);
   fonts::use(tft, fonts::Id::Clock);
   tft.setTextDatum(MC_DATUM);
   tft.setTextColor(theme::TEXT, theme::BG);
@@ -131,17 +142,16 @@ void drawHero(TFT_eSPI& tft, const osrs::ge::Quote& q) {
   fonts::use(tft, fonts::Id::Tiny);
   tft.setTextDatum(TC_DATUM);
   tft.setTextColor(theme::MUTED, theme::BG);
-  tft.drawString("buy", cx, priceY + 30);
+  tft.drawString("buy", cx, priceY + 28);
 
   if (q.high >= 0) {
     fonts::use(tft, fonts::Id::Small);
     tft.setTextDatum(TC_DATUM);
     tft.setTextColor(theme::MUTED, theme::BG);
-    tft.drawString(String("sell ") + osrs::formatGp(q.high), cx, priceY + 50);
+    tft.drawString(String("sell ") + osrs::formatGp(q.high), cx, priceY + 46);
   }
 
-  // Sparkline sits in the lower band (same idea as Stars trendY).
-  const int trendTop = tft.height() - MARGIN - 32;
+  const int trendTop = tft.height() - MARGIN - 30;
   drawTrend(tft, 0, trendTop);
 }
 
