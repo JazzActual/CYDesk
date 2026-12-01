@@ -6,6 +6,7 @@
 #include "fonts.h"
 #include "home_strip.h"
 #include "layout.h"
+#include "osrs_hiscores_service.h"
 #include "pet.h"
 #include "theme.h"
 #include "timekeeping.h"
@@ -478,6 +479,9 @@ String HomePage::stripSignature() const {
       break;
     case HomeStripSource::Wardrift:
       s += wardrift::generation();
+      break;
+    case HomeStripSource::Osrs:
+      s += osrs::hiscores::generation();
       break;
     default:
       break;

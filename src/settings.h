@@ -14,7 +14,8 @@ enum class HomeStripSource : uint8_t {
   Off = 0,
   Wdg = 1,
   Wigle = 2,
-  Wardrift = 3
+  Wardrift = 3,
+  Osrs = 4
 };
 
 // Tap order. The bit in Settings::screens matches this index.
@@ -83,8 +84,9 @@ struct Settings {
   }
 
   // Home top-right strip: one source, three fields from that source's metrics.
-  // Always starts Off (no strip) until the user picks WiGLE / WDGWars /
-  // Wardrift on the settings page. Missing NVS key "hstrip" also means Off.
+  // Always starts Off (no strip) until the user picks a source on settings.
+  // OSRS uses fixed fields (combat / total level / total XP). Missing NVS
+  // key "hstrip" also means Off.
   uint8_t homeStripSource = static_cast<uint8_t>(HomeStripSource::Off);
   uint8_t homeStripField[3] = {0, 0, 0};
   HomeStripSource stripSource() const {

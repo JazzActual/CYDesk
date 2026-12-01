@@ -1,6 +1,7 @@
 #include "home_strip.h"
 
 #include "count_text.h"
+#include "osrs_hiscores_service.h"
 #include "theme.h"
 #include "wardrift_service.h"
 #include "wdgwars_service.h"
@@ -55,6 +56,11 @@ const char* DRIFT_LABELS[] = {"lvl", "nets", "routes", "threats", "streak", "coi
 const char* DRIFT_TITLES[] = {"Level", "Networks", "Routes", "Threats", "Day streak",
                               "Currency", "XP to next level"};
 
+// Fixed OSRS strip lines (settings UI does not offer field pickers).
+enum OsrsField : uint8_t { OsrsCombat = 0, OsrsTotalLevel = 1, OsrsTotalXp = 2, OsrsCount = 3 };
+const char* OSRS_LABELS[] = {"cmb", "total", "xp"};
+const char* OSRS_TITLES[] = {"Combat level", "Total level", "Total XP"};
+
 bool isRankField(HomeStripSource source, uint8_t field) {
   return source == HomeStripSource::Wigle &&
          (field == WigleMonthRank || field == WigleRank);
@@ -70,6 +76,8 @@ uint8_t fieldCount(HomeStripSource source) {
       return WigleCount;
     case HomeStripSource::Wardrift:
       return DriftCount;
+    case HomeStripSource::Osrs:
+      return OsrsCount;
     case HomeStripSource::Off:
     default:
       return 0;
@@ -84,6 +92,8 @@ const char* fieldLabel(HomeStripSource source, uint8_t field) {
       return field < WigleCount ? WIGLE_LABELS[field] : "?";
     case HomeStripSource::Wardrift:
       return field < DriftCount ? DRIFT_LABELS[field] : "?";
+    case HomeStripSource::Osrs:
+      return field < OsrsCount ? OSRS_LABELS[field] : "?";
     default:
       return "";
   }
@@ -97,6 +107,8 @@ const char* fieldTitle(HomeStripSource source, uint8_t field) {
       return field < WigleCount ? WIGLE_TITLES[field] : "?";
     case HomeStripSource::Wardrift:
       return field < DriftCount ? DRIFT_TITLES[field] : "?";
+    case HomeStripSource::Osrs:
+      return field < OsrsCount ? OSRS_TITLES[field] : "?";
     default:
       return "";
   }
@@ -170,6 +182,24 @@ String formatValue(HomeStripSource source, uint8_t field) {
           return "—";
       }
     }
+    case HomeStripSource::Osrs: {
+      const osrs::hiscores::Snapshot& s = osrs::hiscores::current();
+      if (!s.ok) return "—";
+      switch (field) {
+        case OsrsCombat:
+          return String(s.combat);
+        case OsrsTotalLevel:
+          return s.overall.present ? String(static_cast<long>(s.overall.level)) : String("—");
+        case OsrsTotalXp: {
+          if (!s.overall.present) return "—";
+          const int64_t xp = s.overall.xp < 0 ? 0 : s.overall.xp;
+          if (xp <= INT32_MAX) return compactCount(static_cast<int32_t>(xp));
+          return String(static_cast<long>(xp / 1000000)) + "M";
+        }
+        default:
+          return "—";
+      }
+    }
     default:
       return "—";
   }
@@ -189,16 +219,26 @@ int pageIndex(HomeStripSource source) {
       return ScreenWigle;
     case HomeStripSource::Wardrift:
       return ScreenWardrift;
+    case HomeStripSource::Osrs:
+      // Prefer Combat; fall through is handled by the page rotator if off.
+      return ScreenOsrsHiscores;
     default:
       return -1;
   }
 }
 
 void clamp(Settings& settings) {
-  if (settings.homeStripSource > static_cast<uint8_t>(HomeStripSource::Wardrift)) {
+  if (settings.homeStripSource > static_cast<uint8_t>(HomeStripSource::Osrs)) {
     settings.homeStripSource = static_cast<uint8_t>(HomeStripSource::Off);
   }
   const auto source = static_cast<HomeStripSource>(settings.homeStripSource);
+  // OSRS strip lines are fixed: combat / total level / total XP.
+  if (source == HomeStripSource::Osrs) {
+    settings.homeStripField[0] = OsrsCombat;
+    settings.homeStripField[1] = OsrsTotalLevel;
+    settings.homeStripField[2] = OsrsTotalXp;
+    return;
+  }
   const uint8_t n = fieldCount(source);
   for (int i = 0; i < LINES; i++) {
     if (n == 0) {
