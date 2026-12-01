@@ -10,7 +10,7 @@
 #include "theme.h"
 
 namespace {
-constexpr int MARGIN = 16;
+constexpr int MARGIN = 18;
 
 void centerMessage(TFT_eSPI& tft, const char* primary, const char* secondary, uint16_t color) {
   fonts::use(tft, fonts::Id::Small);
@@ -43,23 +43,26 @@ void drawGrid(TFT_eSPI& tft, const Settings& settings) {
     return;
   }
 
-  // Non-combat skills (everything after Magic). 4×4 grid with roomy gutters.
+  // Non-combat skills (everything after Magic). 4×4 with centered cells and
+  // a clear gap between rows so Tiny labels never collide.
   const uint8_t ids[] = {
-      osrs::SkillCooking,   osrs::SkillWoodcutting, osrs::SkillFletching, osrs::SkillFishing,
-      osrs::SkillFiremaking, osrs::SkillCrafting,   osrs::SkillSmithing,  osrs::SkillMining,
-      osrs::SkillHerblore,  osrs::SkillAgility,     osrs::SkillThieving,  osrs::SkillSlayer,
-      osrs::SkillFarming,   osrs::SkillRunecraft,   osrs::SkillHunter,    osrs::SkillConstruction};
+      osrs::SkillCooking,    osrs::SkillWoodcutting, osrs::SkillFletching, osrs::SkillFishing,
+      osrs::SkillFiremaking, osrs::SkillCrafting,    osrs::SkillSmithing,  osrs::SkillMining,
+      osrs::SkillHerblore,   osrs::SkillAgility,     osrs::SkillThieving,  osrs::SkillSlayer,
+      osrs::SkillFarming,    osrs::SkillRunecraft,   osrs::SkillHunter,    osrs::SkillConstruction};
   constexpr int n = 16;
   constexpr int cols = 4;
   constexpr int rows = 4;
 
-  const int headerH = 22;
+  const int headerH = 24;
   const int top = headerH;
   const int gridW = tft.width() - 2 * MARGIN;
   const int gridH = tft.height() - top - MARGIN;
   const int cellW = gridW / cols;
   const int cellH = gridH / rows;
   const int icon = layout::tall(tft) ? 18 : 16;
+  // icon + Small level + Tiny short, with a few px of air under each cell.
+  const int stackH = icon + 18 + 12;
 
   fonts::use(tft, fonts::Id::Tiny);
   tft.setTextDatum(TL_DATUM);
@@ -76,9 +79,10 @@ void drawGrid(TFT_eSPI& tft, const Settings& settings) {
     const uint8_t sid = ids[i];
     const auto& sk = s.skills[sid];
 
-    const int iconY = cy + 4;
-    osrs::icons::drawOrLetter(tft, cx - icon / 2, iconY, icon, osrs::icons::skill(sid),
-                              osrs::skillShort(sid)[0], theme::BG, theme::PANEL, theme::TEXT);
+    const int iconY = cy + (cellH - stackH) / 2;
+    osrs::icons::drawOrLetterSoftCircle(tft, cx - icon / 2, iconY, icon, osrs::icons::skill(sid),
+                                        osrs::skillShort(sid)[0], theme::BG, theme::PANEL,
+                                        theme::TEXT);
 
     fonts::use(tft, fonts::Id::Small);
     tft.setTextDatum(TC_DATUM);

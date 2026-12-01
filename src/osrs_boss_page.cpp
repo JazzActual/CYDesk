@@ -61,14 +61,23 @@ void drawList(TFT_eSPI& tft, const Settings& settings) {
     return;
   }
 
+  fonts::use(tft, fonts::Id::Tiny);
+  tft.setTextDatum(TL_DATUM);
+  tft.setTextColor(theme::MUTED, theme::BG);
+  String title = "Boss KC";
+  if (osrs::hiscores::stale()) title += " - stale";
+  tft.drawString(title, MARGIN, 6);
+
   const bool wide = layout::wide(tft);
-  const int rowH = (tft.height() - 28) / n;
-  const int icon = 16;
+  const int headerH = 24;
+  const int rowH = (tft.height() - headerH - MARGIN) / n;
+  const int icon = layout::tall(tft) ? 20 : 18;
   for (int i = 0; i < n; i++) {
-    const int y = 16 + i * rowH;
-    osrs::icons::drawOrLetter(tft, MARGIN, y + (rowH - icon) / 2, icon,
-                              osrs::icons::boss(bosses[i].activity), bosses[i].label[0], theme::BG,
-                              theme::MUTED, theme::TEXT);
+    const int y = headerH + i * rowH;
+    const int midY = y + rowH / 2;
+    osrs::icons::drawOrLetterSoftCircle(tft, MARGIN, midY - icon / 2, icon,
+                                        osrs::icons::boss(bosses[i].activity), bosses[i].label[0],
+                                        theme::BG, theme::PANEL, theme::TEXT);
 
     const osrs::hiscores::Activity* act = osrs::hiscores::findActivity(bosses[i].activity);
     String count = "—";
@@ -82,21 +91,23 @@ void drawList(TFT_eSPI& tft, const Settings& settings) {
     fonts::use(tft, fonts::Id::Small);
     const int countW = tft.textWidth(count);
     fonts::use(tft, fonts::Id::Medium);
-    tft.setTextDatum(TL_DATUM);
+    tft.setTextDatum(ML_DATUM);
     tft.setTextColor(theme::accent(), theme::BG);
-    const int nameMax = tft.width() - MARGIN - icon - 10 - countW - MARGIN;
-    tft.drawString(fitWidth(tft, bosses[i].label, nameMax), MARGIN + icon + 8, y + rowH / 2 - 10);
+    const int nameX = MARGIN + icon + 10;
+    const int nameMax = tft.width() - nameX - countW - MARGIN - 8;
+    const int nameY = (wide && act && act->rank > 0) ? midY - 8 : midY;
+    tft.drawString(fitWidth(tft, bosses[i].label, nameMax), nameX, nameY);
 
     fonts::use(tft, fonts::Id::Small);
-    tft.setTextDatum(TR_DATUM);
+    tft.setTextDatum(MR_DATUM);
     tft.setTextColor(ok && !osrs::hiscores::stale() ? theme::TEXT : theme::MUTED, theme::BG);
-    tft.drawString(count, tft.width() - MARGIN, y + rowH / 2 - 8);
+    tft.drawString(count, tft.width() - MARGIN, midY);
 
     if (wide && act && act->rank > 0) {
       fonts::use(tft, fonts::Id::Tiny);
       tft.setTextDatum(TL_DATUM);
       tft.setTextColor(theme::MUTED, theme::BG);
-      tft.drawString(String("#") + compactCount(act->rank), MARGIN + icon + 8, y + rowH / 2 + 10);
+      tft.drawString(String("#") + compactCount(act->rank), nameX, midY + 10);
     }
   }
 }

@@ -97,10 +97,11 @@ void drawHero(TFT_eSPI& tft, const Settings& /*settings*/) {
   tft.setTextColor(theme::TEXT, theme::BG);
   tft.drawString(String(static_cast<long>(s.overall.level)), tft.width() / 2, L.heroY);
 
+  // Clock is 56 px (MC); keep the label clear of the glyph box.
   fonts::use(tft, fonts::Id::Tiny);
   tft.setTextDatum(TC_DATUM);
   tft.setTextColor(theme::MUTED, theme::BG);
-  tft.drawString("total level", tft.width() / 2, L.heroLabelY);
+  tft.drawString("total level", tft.width() / 2, L.heroY + 34);
 
   if (s.overall.rank > 0) {
     fonts::use(tft, fonts::Id::Tiny);

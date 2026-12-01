@@ -47,12 +47,15 @@ void drawGrid(TFT_eSPI& tft, const Settings& settings) {
   const uint8_t ids[7] = {osrs::SkillAttack,   osrs::SkillStrength, osrs::SkillDefence,
                           osrs::SkillHitpoints, osrs::SkillRanged,   osrs::SkillPrayer,
                           osrs::SkillMagic};
-  const int icon = layout::tall(tft) ? 20 : 18;
-  const int top = MARGIN + 4;
+  const int icon = layout::tall(tft) ? 22 : 20;
+  const int headerH = 24;
+  const int top = headerH;
   const int usableH = tft.height() - top - MARGIN;
   const int rowH = usableH / 2;
   const int colsTop = 4;
   const int colsBot = 3;
+  // icon + gap + Small level + gap + Tiny short
+  const int stackH = icon + 6 + 16 + 4 + 12;
 
   fonts::use(tft, fonts::Id::Tiny);
   tft.setTextDatum(TL_DATUM);
@@ -65,16 +68,17 @@ void drawGrid(TFT_eSPI& tft, const Settings& settings) {
 
   auto cell = [&](uint8_t sid, int cx, int bandTop, int bandH) {
     const auto& sk = s.skills[sid];
-    const int iconY = bandTop + (bandH - icon - 34) / 2;
-    osrs::icons::drawOrLetter(tft, cx - icon / 2, iconY, icon, osrs::icons::skill(sid),
-                              osrs::skillShort(sid)[0], theme::BG, theme::PANEL, theme::TEXT);
+    const int iconY = bandTop + (bandH - stackH) / 2;
+    osrs::icons::drawOrLetterSoftCircle(tft, cx - icon / 2, iconY, icon, osrs::icons::skill(sid),
+                                        osrs::skillShort(sid)[0], theme::BG, theme::PANEL,
+                                        theme::TEXT);
     fonts::use(tft, fonts::Id::Small);
     tft.setTextDatum(TC_DATUM);
     tft.setTextColor(theme::TEXT, theme::BG);
     tft.drawString(sk.present ? String(sk.level) : String("-"), cx, iconY + icon + 6);
     fonts::use(tft, fonts::Id::Tiny);
     tft.setTextColor(theme::MUTED, theme::BG);
-    tft.drawString(osrs::skillShort(sid), cx, iconY + icon + 24);
+    tft.drawString(osrs::skillShort(sid), cx, iconY + icon + 26);
   };
 
   const int band0 = top;
