@@ -1,6 +1,7 @@
 #include "osrs_ge_page.h"
 
 #include <WiFi.h>
+#include <string.h>
 
 #include "fonts.h"
 #include "layout.h"
@@ -27,19 +28,65 @@ void centerMessage(TFT_eSPI& tft, const char* primary, const char* secondary, ui
   }
 }
 
-String fitWidth(TFT_eSPI& tft, const String& text, int maxWidth) {
-  if (tft.textWidth(text) <= maxWidth) return text;
-  String fitted = text;
-  while (fitted.length() > 1) {
-    fitted.remove(fitted.length() - 1);
-    if (tft.textWidth(fitted + "...") <= maxWidth) return fitted + "...";
-  }
-  return fitted;
-}
-
 char initialOf(const char* name) {
   if (!name || !name[0]) return '?';
   return name[0];
+}
+
+// Pick the largest smooth font that fits on one line (Medium → Small → Tiny).
+fonts::Id nameFontForWidth(TFT_eSPI& tft, const char* name, int maxWidth) {
+  fonts::use(tft, fonts::Id::Medium);
+  if (tft.textWidth(name) <= maxWidth) return fonts::Id::Medium;
+  fonts::use(tft, fonts::Id::Small);
+  if (tft.textWidth(name) <= maxWidth) return fonts::Id::Small;
+  fonts::use(tft, fonts::Id::Tiny);
+  return fonts::Id::Tiny;
+}
+
+// Break at the last space that keeps line1 within maxWidth (Tiny already loaded).
+int wrapBreak(TFT_eSPI& tft, const char* name, int maxWidth) {
+  const int len = strlen(name);
+  int best = -1;
+  for (int i = 0; i < len; i++) {
+    if (name[i] != ' ') continue;
+    char buf[osrs::MAX_NAME + 1];
+    if (i >= static_cast<int>(sizeof(buf))) break;
+    memcpy(buf, name, static_cast<size_t>(i));
+    buf[i] = '\0';
+    if (tft.textWidth(buf) <= maxWidth) best = i;
+  }
+  if (best > 0) return best;
+  // No space fits — hard-split near half so both lines stay short.
+  return len > 1 ? len / 2 : -1;
+}
+
+// Draw the full item name: shrink font first; if Tiny still overflows, wrap to
+// two Tiny lines. Never ellipsis-clips GE names.
+void drawFittedName(TFT_eSPI& tft, const char* name, int x, int y, int maxWidth, uint8_t datum) {
+  if (!name || !name[0] || maxWidth < 8) return;
+  const fonts::Id id = nameFontForWidth(tft, name, maxWidth);
+  fonts::use(tft, id);
+  tft.setTextDatum(datum);
+  if (tft.textWidth(name) <= maxWidth) {
+    tft.drawString(name, x, y);
+    return;
+  }
+  // Overflow only possible at Tiny — wrap rather than truncate.
+  fonts::use(tft, fonts::Id::Tiny);
+  tft.setTextDatum(datum);
+  const int br = wrapBreak(tft, name, maxWidth);
+  if (br <= 0) {
+    tft.drawString(name, x, y);
+    return;
+  }
+  char line1[osrs::MAX_NAME + 1];
+  memcpy(line1, name, static_cast<size_t>(br));
+  line1[br] = '\0';
+  // Skip spaces at the wrap point.
+  const char* line2 = name + br;
+  while (*line2 == ' ') line2++;
+  tft.drawString(line1, x, y);
+  tft.drawString(line2, x, y + 14);
 }
 
 String clockPrice(int64_t value, bool stale) {
@@ -131,10 +178,8 @@ void drawHero(TFT_eSPI& tft, const osrs::ge::Quote& q) {
   const int iconCy = iconY + iconSize / 2;
   const int belowIcon = iconY + iconSize + fade;
 
-  fonts::use(tft, fonts::Id::Medium);
-  tft.setTextDatum(TC_DATUM);
   tft.setTextColor(theme::accent(), theme::BG);
-  tft.drawString(fitWidth(tft, q.name, tft.width() - 2 * MARGIN), cx, 4);
+  drawFittedName(tft, q.name, cx, 4, tft.width() - 2 * MARGIN, TC_DATUM);
 
   drawGrayVignette(tft, cx, iconCy, iconSize / 2, iconSize / 2 + fade);
   // Feather the sprite into the gray core so square inventory corners dissolve.
@@ -196,28 +241,28 @@ void drawSplit(TFT_eSPI& tft) {
     String count = priceText(q, true);
     fonts::use(tft, fonts::Id::Small);
     const int countW = tft.textWidth(count);
-    fonts::use(tft, fonts::Id::Medium);
-    tft.setTextDatum(TL_DATUM);
-    tft.setTextColor(theme::accent(), theme::BG);
     const int nameMax = tft.width() - MARGIN - icon - 10 - countW - MARGIN;
-    tft.drawString(fitWidth(tft, q.name, nameMax), textLeft, y + 8);
+    tft.setTextColor(theme::accent(), theme::BG);
+    drawFittedName(tft, q.name, textLeft, y + 8, nameMax, TL_DATUM);
 
     fonts::use(tft, fonts::Id::Small);
     tft.setTextDatum(TR_DATUM);
     tft.setTextColor(q.ok && !q.stale ? theme::TEXT : theme::MUTED, theme::BG);
     tft.drawString(count, tft.width() - MARGIN, y + 10);
 
+    // Leave room if the name wrapped to a second Tiny line (~y+22).
+    const int sellY = y + 36;
     if (q.ok && q.high >= 0) {
       fonts::use(tft, fonts::Id::Tiny);
       tft.setTextDatum(TL_DATUM);
       tft.setTextColor(theme::MUTED, theme::BG);
-      tft.drawString(osrs::formatGp(q.high), textLeft, y + 32);
+      tft.drawString(osrs::formatGp(q.high), textLeft, sellY);
     }
 
     // Compact buy sparkline under the sell line (same hist buffer as the hero).
     const int sparkTop = y + rowH - sparkH - 8;
     const int sparkW = tft.width() - textLeft - MARGIN;
-    if (sparkTop > y + 44) {
+    if (sparkTop > sellY + 14) {
       drawTrendAt(tft, i, textLeft, sparkTop, sparkW, sparkH);
     }
 
@@ -244,22 +289,23 @@ void drawRows(TFT_eSPI& tft) {
     String count = priceText(q, true);
     fonts::use(tft, fonts::Id::Small);
     const int countW = tft.textWidth(count);
-    fonts::use(tft, fonts::Id::Medium);
-    tft.setTextDatum(TL_DATUM);
-    tft.setTextColor(theme::accent(), theme::BG);
     const int nameMax = tft.width() - MARGIN - icon - 10 - countW - MARGIN;
-    tft.drawString(fitWidth(tft, q.name, nameMax), textLeft, y + textBand / 2 - 10);
+    // Prefer the upper half of the text band so a wrapped second line stays clear
+    // of the sparkline.
+    tft.setTextColor(theme::accent(), theme::BG);
+    drawFittedName(tft, q.name, textLeft, y + 6, nameMax, TL_DATUM);
 
     fonts::use(tft, fonts::Id::Small);
     tft.setTextDatum(TR_DATUM);
     tft.setTextColor(q.ok && !q.stale ? theme::TEXT : theme::MUTED, theme::BG);
-    tft.drawString(count, tft.width() - MARGIN, y + textBand / 2 - 8);
+    tft.drawString(count, tft.width() - MARGIN, y + 8);
 
     if (layout::wide(tft) && q.ok && q.high >= 0) {
       fonts::use(tft, fonts::Id::Tiny);
       tft.setTextDatum(TL_DATUM);
       tft.setTextColor(theme::MUTED, theme::BG);
-      tft.drawString(osrs::formatGp(q.high), textLeft, y + textBand / 2 + 10);
+      // Below a possible two-line Tiny name (y+6 / y+20).
+      tft.drawString(osrs::formatGp(q.high), textLeft, y + 36);
     }
 
     const int sparkTop = y + rowH - sparkH - 4;
