@@ -259,6 +259,8 @@ const char PAGE_SCRIPT_2[] PROGMEM = R"HTML(<script>
 // but leave fields in the DOM so Save keeps their values.
 const char PAGE_SCRIPT_OSRS[] PROGMEM = R"HTML(<script>
 (function(){
+  // Collapse by page checkbox only. Saved field values stay in the DOM so
+  // Save still posts them when a panel is hidden.
   var ge=document.getElementById('osrs-pg-ge');
   var combat=document.getElementById('osrs-pg-combat');
   var skills=document.getElementById('osrs-pg-skills');
@@ -267,21 +269,17 @@ const char PAGE_SCRIPT_OSRS[] PROGMEM = R"HTML(<script>
   var gePanel=document.getElementById('osrs-ge-panel');
   var bossPanel=document.getElementById('osrs-boss-panel');
   var hint=document.getElementById('osrs-empty-hint');
-  var rsn=document.getElementById('osrsrsn');
-  var watch=document.getElementById('osrswatch');
-  var bosses=document.getElementById('osrsbosses');
   if(!ge||!account||!gePanel||!bossPanel) return;
   function on(el){return !!(el&&el.checked);}
-  function filled(el){return !!(el&&String(el.value||'').replace(/\s+/g,'').length);}
   function show(el, yes){
     if(!el) return;
-    if(yes) el.removeAttribute('hidden');
-    else el.setAttribute('hidden','');
+    if(yes){ el.hidden=false; el.style.display=''; }
+    else { el.hidden=true; el.style.display='none'; }
   }
   function sync(){
-    var showAccount=on(combat)||on(skills)||on(boss)||filled(rsn);
-    var showGe=on(ge)||filled(watch);
-    var showBoss=on(boss)||filled(bosses);
+    var showAccount=on(combat)||on(skills)||on(boss);
+    var showGe=on(ge);
+    var showBoss=on(boss);
     show(account, showAccount);
     show(gePanel, showGe);
     show(bossPanel, showBoss);
@@ -517,10 +515,10 @@ void handleRoot() {
   }
   html += "</div>"
           "<div class='hint' id='osrs-empty-hint' hidden>Turn a page on to configure account, "
-          "GE, or bosses. Saved values stay until you clear them.</div></div>";
+          "GE, or bosses. Saved values stay hidden until you turn the page back on.</div></div>";
 
-  // --- Account (shown when Combat/Skills/Boss on, or RSN already saved) ---
-  html += "<div class='panel' id='osrs-account-panel'><h2>Account</h2>"
+  // --- Account (Combat / Skills / Boss page on) ---
+  html += "<div class='panel' id='osrs-account-panel' hidden><h2>Account</h2>"
           "<div class='sub'>Shared by Combat, Skills, and Boss KC.</div>";
   html += "<label for='osrsrsn'>RuneScape name (RSN)</label>"
           "<input type='text' id='osrsrsn' name='osrsrsn' maxlength='12' value='" +
@@ -540,8 +538,8 @@ void handleRoot() {
           String(s.osrsHiscoresMinutes) + "'>"
           "<div class='hint'>15–120. Default 30. Shared by Combat, Skills, and Boss KC.</div></div>";
 
-  // --- Grand Exchange (shown when GE on, or watchlist non-empty) ---
-  html += "<div class='panel' id='osrs-ge-panel'><h2>Grand Exchange</h2>"
+  // --- Grand Exchange (GE page on) ---
+  html += "<div class='panel' id='osrs-ge-panel' hidden><h2>Grand Exchange</h2>"
           "<div class='sub'>1–3 items. Extra lines are dropped.</div>";
   html += "<label for='osrswatch'>Watchlist</label>"
           "<textarea id='osrswatch' name='osrswatch' maxlength='160' rows='3'>" +
@@ -561,8 +559,8 @@ void handleRoot() {
           String(s.osrsGeMinutes) + "'>"
           "<div class='hint'>5–60. Default 15.</div></div>";
 
-  // --- Boss KC (shown when Boss page on, or boss list non-empty) ---
-  html += "<div class='panel' id='osrs-boss-panel'><h2>Boss KC</h2>"
+  // --- Boss KC (Boss page on) ---
+  html += "<div class='panel' id='osrs-boss-panel' hidden><h2>Boss KC</h2>"
           "<div class='sub'>Up to 3 bosses. Match the official hiscores activity name.</div>";
   html += "<label for='osrsbosses'>Boss list</label>"
           "<textarea id='osrsbosses' name='osrsbosses' maxlength='240' rows='3'>" +
@@ -662,6 +660,9 @@ void handleRoot() {
   html += FPSTR(PAGE_SCRIPT_OSRS);
   html += "</body></html>";
 
+  // Avoid stale collapse JS after firmware updates (Safari likes to keep GET /).
+  server.sendHeader("Cache-Control", "no-store, no-cache, must-revalidate");
+  server.sendHeader("Pragma", "no-cache");
   server.send(200, "text/html; charset=utf-8", html);
 }
 
