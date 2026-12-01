@@ -100,6 +100,34 @@ bool parseHexColor(const String& in, uint32_t& out) {
   return true;
 }
 
+// Section header with page enable on the right. Same screenN names as before.
+String panelHead(const char* title, const char* id, uint8_t screenIndex, bool checked) {
+  String h = "<div class='panel-head'><h2>";
+  h += title;
+  h += "</h2><label class='panel-enable'><input type='checkbox' id='";
+  h += id;
+  h += "' name='screen";
+  h += String(screenIndex);
+  h += "' value='1'";
+  if (checked) h += " checked";
+  h += "> On</label></div>";
+  return h;
+}
+
+// Master enable that is not a screen bit (Wardriving / OSRS).
+String panelMaster(const char* title, const char* id, const char* name, bool checked) {
+  String h = "<div class='panel-head'><h2>";
+  h += title;
+  h += "</h2><label class='panel-enable'><input type='checkbox' id='";
+  h += id;
+  h += "' name='";
+  h += name;
+  h += "' value='1'";
+  if (checked) h += " checked";
+  h += "> On</label></div>";
+  return h;
+}
+
 // Styling to match the desk buddy: navy, the saved accent, and pink for errors.
 // --accent is filled in per request so the page opens in the saved color.
 const char PAGE_HEAD[] PROGMEM = R"HTML(<!DOCTYPE html>
@@ -123,6 +151,27 @@ const char PAGE_HEAD[] PROGMEM = R"HTML(<!DOCTYPE html>
    border:1px solid #1d3a4a;border-radius:8px;padding:10px;font-size:16px}
  select:focus{border-color:var(--accent,#00e5ff);outline:none}
  .hint{color:#5d7b8c;font-size:12px;margin-top:4px}
+ .hint code{color:#9eb6c4}
+ .panel{margin-top:18px;padding:12px 14px 10px;background:#0c1822;border:1px solid #1d3a4a;border-radius:10px}
+ .panel>h2,.panel-head h2{color:var(--accent,#00e5ff);font-size:14px;font-weight:600;letter-spacing:.06em;
+   text-transform:uppercase;margin:0 0 6px}
+ .panel-head{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:0 0 6px}
+ .panel-head h2{margin:0}
+ .panel-enable{display:inline-flex;align-items:center;gap:8px;margin:0!important;
+   text-transform:none;letter-spacing:0;color:#e6edf3;font-size:15px;font-weight:500;cursor:pointer}
+ .panel-enable input{width:18px;height:18px}
+ .panel-enables{display:flex;flex-wrap:wrap;gap:4px 14px;align-items:center}
+ .panel>.sub{margin:0 0 10px}
+ .panel-body label{display:block;color:#5d7b8c;font-size:12px;letter-spacing:.08em;
+   text-transform:uppercase;margin:12px 0 6px}
+ .panel-body label:first-of-type{margin-top:4px}
+ .panel[hidden],.panel-body[hidden],.nested[hidden]{display:none!important}
+ .nested{margin-top:12px;padding:10px 12px;background:#0f2531;border:1px solid #1d3a4a;border-radius:8px}
+ .nested+.nested{margin-top:10px}
+ .nested .panel-head{margin-bottom:4px}
+ .nested>.sub{margin:0 0 8px;color:#5d7b8c;font-size:13px}
+ .linkrow{margin-top:6px;font-size:13px}
+ .linkrow a{margin-right:14px}
  .color-row{display:flex;align-items:center;gap:12px}
  input[type=color]{width:72px;height:42px;padding:3px;background:#0f2531;border:1px solid #1d3a4a;border-radius:8px}
  #accent-hex{font-size:16px;letter-spacing:.04em}
@@ -163,17 +212,18 @@ const char PAGE_SCRIPT[] PROGMEM = R"HTML(<script>
   apply();
 
   var fields=window.CYDESK_STRIP_FIELDS||{};
-  var sourceRadios=document.querySelectorAll('input[name=hstripsrc]');
+  var stripSrc=document.getElementById('hstripsrc');
   var lineSelects=[0,1,2].map(function(i){return document.getElementById('hstrip'+i);});
   var linesBox=document.getElementById('hstrip-lines');
-  function selectedSource(){
-    for(var i=0;i<sourceRadios.length;i++){if(sourceRadios[i].checked) return sourceRadios[i].value;}
-    return '0';
-  }
+  var osrsLines=document.getElementById('hstrip-osrs-lines');
+  function selectedSource(){ return stripSrc ? stripSrc.value : '0'; }
   function refill(keepValues){
     var src=selectedSource();
-    var on=src!=='0';
-    if(linesBox) linesBox.style.display=on?'block':'none';
+    var isOsrs=src==='4';
+    var on=src!=='0' && !isOsrs;
+    if(linesBox){ linesBox.hidden=!on; linesBox.style.display=on?'':'none'; }
+    if(osrsLines){ osrsLines.hidden=!isOsrs; osrsLines.style.display=isOsrs?'':'none'; }
+    if(isOsrs || src==='0') return;
     var list=fields[src]||[];
     lineSelects.forEach(function(sel, idx){
       if(!sel) return;
@@ -189,7 +239,7 @@ const char PAGE_SCRIPT[] PROGMEM = R"HTML(<script>
       if(sel.options.length && sel.selectedIndex<0) sel.selectedIndex=Math.min(idx, sel.options.length-1);
     });
   }
-  sourceRadios.forEach(function(r){r.addEventListener('change', function(){refill(false);});});
+  if(stripSrc) stripSrc.addEventListener('change', function(){refill(false);});
   refill(true);
 })();
 </script>)HTML";
@@ -242,13 +292,55 @@ const char PAGE_SCRIPT_2[] PROGMEM = R"HTML(<script>
 })();
 </script>)HTML";
 
+// Master + nested section collapse. Fields stay in the DOM so Save keeps values.
+const char PAGE_SCRIPT_OSRS[] PROGMEM = R"HTML(<script>
+(function(){
+  function on(el){return !!(el&&el.checked);}
+  function show(el, yes){
+    if(!el) return;
+    if(yes){ el.hidden=false; el.style.display=''; }
+    else { el.hidden=true; el.style.display='none'; }
+  }
+  function bindBody(cb, body){
+    if(!cb||!body) return;
+    function sync(){ show(body, on(cb)); }
+    cb.addEventListener('change', sync);
+    sync();
+  }
+  bindBody(document.getElementById('pg-wardriving'), document.getElementById('wardriving-body'));
+  bindBody(document.getElementById('pg-wdgwars'), document.getElementById('wdgwars-body'));
+  bindBody(document.getElementById('pg-wigle'), document.getElementById('wigle-body'));
+  bindBody(document.getElementById('pg-wardrift'), document.getElementById('wardrift-body'));
+  var stars=document.getElementById('pg-stars');
+  var repos=document.getElementById('pg-repos');
+  var ghBody=document.getElementById('github-body');
+  function syncGh(){ show(ghBody, on(stars)||on(repos)); }
+  [stars,repos].forEach(function(el){ if(el) el.addEventListener('change', syncGh); });
+  syncGh();
+  var osrsMaster=document.getElementById('pg-osrs');
+  bindBody(osrsMaster, document.getElementById('osrs-body'));
+  var ge=document.getElementById('osrs-pg-ge');
+  var combat=document.getElementById('osrs-pg-combat');
+  var skills=document.getElementById('osrs-pg-skills');
+  var boss=document.getElementById('osrs-pg-boss');
+  bindBody(ge, document.getElementById('osrs-ge-body'));
+  bindBody(boss, document.getElementById('osrs-boss-body'));
+  var account=document.getElementById('osrs-account-panel');
+  function syncAccount(){
+    show(account, on(osrsMaster)&&(on(combat)||on(skills)||on(boss)));
+  }
+  [osrsMaster,combat,skills,boss].forEach(function(el){ if(el) el.addEventListener('change', syncAccount); });
+  syncAccount();
+})();
+</script>)HTML";
+
 void handleRoot() {
   const Settings& s = *settings;
   const bool justSaved = server.hasArg("saved");
   const bool checking = s.isComplete() && s.placeLabel.isEmpty() && placeError->isEmpty();
 
   String html;
-  html.reserve(24000);  // country list + LED controls made the page bigger
+  html.reserve(28000);
   html += FPSTR(PAGE_HEAD);
   // The saved color, so the first paint matches the desk buddy before the
   // script runs. Dragging the picker updates the same variables live.
@@ -277,14 +369,66 @@ void handleRoot() {
   // The form
   html += "<form method='POST' action='/save'>";
 
+
+  // --- Name ---
+  html += "<div class='panel'><h2>Name</h2>"
+          "<div class='sub'>Used in the greeting on Home.</div>"
+          "<label for='name'>Your name</label>"
+          "<input type='text' id='name' name='name' maxlength='20' value='" +
+          escapeHtml(s.name) + "'></div>";
+
+  // --- Weather ---
+  html += "<div class='panel'><h2>Weather</h2>"
+          "<div class='sub'>Location, API key, units, clock, and the Hourly page.</div>";
+  html += "<label for='country'>Country</label><select id='country' name='country'>";
+  const location::Country* chosen = location::findCountry(s.country);
+  if (!chosen) chosen = location::findCountry(location::DEFAULT_COUNTRY);
+  for (size_t i = 0; i < location::countryCount(); i++) {
+    const location::Country& c = location::countryAt(i);
+    html += String("<option value='") + c.code + "' data-ex='" + escapeHtml(c.example) + "'";
+    if (&c == chosen) html += " selected";
+    html += ">" + escapeHtml(c.name) + "</option>";
+  }
+  html += "</select>";
+  const bool other = s.country == location::OTHER;
+  html += String("<label for='zip' id='zip-label'>") +
+          (other ? "City name or lat,lon (for weather)" : "Postal code") +
+          "</label><input type='text' id='zip' name='zip' maxlength='64' autocomplete='postal-code' "
+          "placeholder='e.g. " + escapeHtml(chosen->example) + "' value='" + escapeHtml(s.zip) + "'>";
+  html += "<div class='hint'>US ZIP, UK and Canadian postcodes go straight to WeatherAPI. "
+          "Other countries are looked up once on <a href='https://www.zippopotam.us/'>zippopotam.us</a>. "
+          "Country not listed? Pick <i>Other</i> and type a city name or latitude,longitude.</div>";
+  html += "<label for='wkey'>WeatherAPI.com key</label>"
+          "<input type='password' id='wkey' name='wkey' maxlength='40' autocomplete='off' placeholder='";
+  html += s.weatherKey.length() ? "saved &mdash; leave blank to keep it" : "paste your key";
+  html += "'><div class='hint'>Free at <a href='https://www.weatherapi.com/signup.aspx'>weatherapi.com</a>"
+          " &rarr; dashboard &rarr; API key.</div>";
+  html += "<label>Temperature units</label><div class='units'>";
+  html += String("<label><input type='radio' name='units' value='F'") +
+          (s.fahrenheit ? " checked" : "") + "> &deg;F</label>";
+  html += String("<label><input type='radio' name='units' value='C'") +
+          (s.fahrenheit ? "" : " checked") + "> &deg;C</label></div>";
+  html += "<label>Clock</label><div class='units'>";
+  html += String("<label><input type='radio' name='clock' value='12'") +
+          (s.clock24h ? "" : " checked") + "> 12-hour (1:07 PM)</label>";
+  html += String("<label><input type='radio' name='clock' value='24'") +
+          (s.clock24h ? " checked" : "") + "> 24-hour (13:07)</label></div>";
+  html += "<div class='panel-head' style='margin-top:14px'><h2 style='font-size:13px'>Hourly page</h2>"
+          "<label class='panel-enable'><input type='checkbox' id='pg-hourly' name='screen" +
+          String(ScreenHourly) + "' value='1'";
+  if (s.screenOn(ScreenHourly)) html += " checked";
+  html += "> On</label></div>"
+          "<div class='hint'>Home is always on. Status is always on.</div></div>";
+
+  // --- Look ---
+  html += "<div class='panel' id='look-panel'><h2>Look</h2>"
+          "<div class='sub'>Accent and rear LED.</div>";
   html += "<label for='accent'>Accent color</label><div class='color-row'>"
           "<input type='color' id='accent' name='accent' value='" +
           hexColor(s.accent) + "'><span id='accent-hex'>" + hexColor(s.accent) +
           "</span></div>"
           "<div class='hint'>Colors the heading, links, choices, and Save button on this page, "
           "and the highlights on the desk buddy. Pink stays for errors, the umbrella, and sunset.</div>";
-
-  // Rear RGB LED. Moving these previews on the desk right away.
   html += "<label>Rear LED</label><div class='units'><label><input type='checkbox' id='ledon' "
           "name='ledon' value='1'";
   if (s.ledOn) html += " checked";
@@ -307,46 +451,44 @@ void handleRoot() {
           "%</span></div>";
   html += "<div class='hint'>The RGB LED on the back of the board. It changes on the desk as you "
           "pick, and keeps the color once you press Save (an unsaved try-out goes back after "
-          "two minutes). Mixed colors depend on the LED; pure red, green, and blue look best.</div>";
+          "two minutes).</div></div>";
 
-  html += "<label>Screens</label><div class='screens'>";
-  // ScreenOsrsCombat is a folded legacy index — skip it in the form.
-  const char* screenNames[] = {"Home", "Hourly", "Badge", "WiGLE", "Wardrift", "Stars", "Repos",
-                               "GE", "Combat", "Combat", "Skills", "Boss KC"};
-  for (uint8_t i = 0; i < ScreenStatus; i++) {
-    if (i == ScreenOsrsCombat) continue;
-    html += "<label><input type='checkbox' name='screen" + String(i) + "' value='1'";
-    if (s.screenOn(i)) html += " checked";
-    html += "> " + String(screenNames[i]) + "</label>";
-  }
-  html += "</div><div class='hint'>A tap skips any screen that is off. "
-          "Status always stays on. Home stays on if every other box is cleared. "
-          "GE, Combat, Skills, and Boss KC start off until you turn them on.</div>";
-
-  // Home strip: one source, three fields. Field menus are filled by the script.
-  html += "<label>Home strip</label><div class='units'>";
+  // --- Home strip ---
   const uint8_t stripSrc = s.homeStripSource;
-  auto stripRadio = [&](uint8_t value, const char* label) {
-    html += String("<label><input type='radio' name='hstripsrc' value='") + value + "'";
-    if (stripSrc == value) html += " checked";
-    html += "> " + String(label) + "</label>";
+  const bool stripOsrs = stripSrc == static_cast<uint8_t>(HomeStripSource::Osrs);
+  const bool stripPick = stripSrc != static_cast<uint8_t>(HomeStripSource::Off) && !stripOsrs;
+  html += "<div class='panel'><h2>Home strip</h2>"
+          "<div class='sub'>Optional numbers top-right on the Home screen. Off by default.</div>"
+          "<label for='hstripsrc'>Source</label><select id='hstripsrc' name='hstripsrc'>";
+  auto stripOpt = [&](uint8_t value, const char* label) {
+    html += "<option value='" + String(value) + "'";
+    if (stripSrc == value) html += " selected";
+    html += ">" + String(label) + "</option>";
   };
-  stripRadio(static_cast<uint8_t>(HomeStripSource::Off), "Off");
-  stripRadio(static_cast<uint8_t>(HomeStripSource::Wdg), "WDGWars");
-  stripRadio(static_cast<uint8_t>(HomeStripSource::Wigle), "WiGLE");
-  stripRadio(static_cast<uint8_t>(HomeStripSource::Wardrift), "Wardrift");
-  html += "</div>";
-  html += "<div id='hstrip-lines'" +
-          String(stripSrc == static_cast<uint8_t>(HomeStripSource::Off) ? " style='display:none'" : "") +
-          ">";
+  stripOpt(static_cast<uint8_t>(HomeStripSource::Off), "Off");
+  stripOpt(static_cast<uint8_t>(HomeStripSource::Wdg), "WDGWars");
+  stripOpt(static_cast<uint8_t>(HomeStripSource::Wigle), "WiGLE");
+  stripOpt(static_cast<uint8_t>(HomeStripSource::Wardrift), "Wardrift");
+  stripOpt(static_cast<uint8_t>(HomeStripSource::Osrs), "OSRS");
+  html += "</select>";
+  html += "<div id='hstrip-lines'";
+  if (!stripPick) html += " hidden";
+  html += ">";
   for (int i = 0; i < home_strip::LINES; i++) {
     html += "<label for='hstrip" + String(i) + "'>Line " + String(i + 1) + "</label>"
             "<select id='hstrip" + String(i) + "' name='hstrip" + String(i) + "' data-current='" +
             String(s.homeStripField[i]) + "'></select>";
   }
-  html += "</div><div class='hint'>Off by default. Pick one account to show three of its "
-          "numbers top-right on Home. A tap on the strip opens that account's page.</div>";
-  // Field lists for the script: { "1": [["0","Total"], ...], "2": [...], ... }
+  html += "</div>";
+  html += "<div id='hstrip-osrs-lines'";
+  if (!stripOsrs) html += " hidden";
+  html += " style='margin-top:12px'>"
+          "<div class='hint' style='margin-bottom:8px'>When OSRS is selected, the strip shows these three fixed lines:</div>"
+          "<label>Line 1</label><input type='text' value='Combat level' readonly>"
+          "<label>Line 2</label><input type='text' value='Total level' readonly>"
+          "<label>Line 3</label><input type='text' value='Total XP' readonly>"
+          "</div>";
+  html += "<div class='hint'>A tap on the strip opens that source's page.</div></div>";
   html += "<script>window.CYDESK_STRIP_FIELDS={";
   for (uint8_t src = 1; src <= static_cast<uint8_t>(HomeStripSource::Wardrift); src++) {
     if (src > 1) html += ",";
@@ -361,50 +503,40 @@ void handleRoot() {
   }
   html += "};</script>";
 
-  html += "<label for='name'>Your name (for the greeting)</label>"
-          "<input type='text' id='name' name='name' maxlength='20' value='" +
-          escapeHtml(s.name) + "'>";
+  // --- Wardriving master ---
+  const bool wardrivingOn = s.screenOn(ScreenBadge) || s.screenOn(ScreenWigle) ||
+                            s.screenOn(ScreenWardrift);
+  html += "<div class='panel'>";
+  html += panelMaster("Wardriving", "pg-wardriving", "wardriving", wardrivingOn);
+  html += "<div class='sub'>WDGWars, WiGLE, and Wardrift. Master Off hides all three; each service still has its own On switch.</div>";
+  html += "<div class='panel-body' id='wardriving-body'";
+  if (!wardrivingOn) html += " hidden";
+  html += ">";
 
-  html += "<label for='country'>Country</label><select id='country' name='country'>";
-  const location::Country* chosen = location::findCountry(s.country);
-  if (!chosen) chosen = location::findCountry(location::DEFAULT_COUNTRY);
-  for (size_t i = 0; i < location::countryCount(); i++) {
-    const location::Country& c = location::countryAt(i);
-    html += String("<option value='") + c.code + "' data-ex='" + escapeHtml(c.example) + "'";
-    if (&c == chosen) html += " selected";
-    html += ">" + escapeHtml(c.name) + "</option>";
-  }
-  html += "</select>";
-  const bool other = s.country == location::OTHER;
-  html += String("<label for='zip' id='zip-label'>") +
-          (other ? "City name or lat,lon (for weather)" : "Postal code (for weather)") +
-          "</label><input type='text' id='zip' name='zip' maxlength='64' autocomplete='postal-code' "
-          "placeholder='e.g. " + escapeHtml(chosen->example) + "' value='" + escapeHtml(s.zip) + "'>";
-  html += "<div class='hint'>US ZIP, UK and Canadian postcodes go straight to WeatherAPI. "
-          "Other countries are looked up once on <a href='https://www.zippopotam.us/'>zippopotam.us</a> "
-          "and turned into a map position. Country not listed, or code not found? Pick "
-          "<i>Other</i> and type a city name or latitude,longitude.</div>";
-
-  // The key is never put back into the page: the box starts empty.
-  html += "<label for='wkey'>WeatherAPI.com key</label>"
-          "<input type='password' id='wkey' name='wkey' maxlength='40' autocomplete='off' placeholder='";
-  html += s.weatherKey.length() ? "saved &mdash; leave blank to keep it" : "paste your key";
-  html += "'><div class='hint'>Free at <a href='https://www.weatherapi.com/signup.aspx'>weatherapi.com</a>"
-          " &rarr; dashboard &rarr; API key.</div>";
-
-  // The key is never put back into the page. The checkbox clears a saved key.
-  html += "<label for='wdgkey'>WDGWars key</label>"
+  html += "<div class='nested'>";
+  html += panelHead("WDGWars", "pg-wdgwars", ScreenBadge, s.screenOn(ScreenBadge));
+  html += "<div class='sub'>Stats page on the desk.</div>";
+  html += "<div class='panel-body' id='wdgwars-body'";
+  if (!s.screenOn(ScreenBadge)) html += " hidden";
+  html += ">";
+  html += "<label for='wdgkey'>API key</label>"
           "<input type='password' id='wdgkey' name='wdgkey' maxlength='80' autocomplete='off' placeholder='";
   html += s.wdgKey.length() ? "saved &mdash; leave blank to keep it" : "paste a key for this desk";
-  html += "'><div class='hint'>Shows this desk's WDGWars stats on the badge page. "
-          "Make a key on your WDGWars profile just for this desk. Leave blank to keep the saved key.</div>";
+  html += "'><div class='hint'>Make a key on your WDGWars profile just for this desk. "
+          "Leave blank to keep the saved key.</div>";
   if (s.wdgKey.length()) {
     html += "<div class='hint'><input type='checkbox' name='wdgclear' value='1'> "
             "Remove the saved WDGWars key</div>";
   }
+  html += "</div></div>";
 
-  // Neither value is put back into the page. The checkbox clears both.
   const bool wigleSaved = s.wigleName.length() && s.wigleToken.length();
+  html += "<div class='nested'>";
+  html += panelHead("WiGLE", "pg-wigle", ScreenWigle, s.screenOn(ScreenWigle));
+  html += "<div class='sub'>Rank and discoveries.</div>";
+  html += "<div class='panel-body' id='wigle-body'";
+  if (!s.screenOn(ScreenWigle)) html += " hidden";
+  html += ">";
   html += "<label for='wiglname'>WiGLE API name</label>"
           "<input type='password' id='wiglname' name='wiglname' maxlength='48' autocomplete='off' placeholder='";
   html += s.wigleName.length() ? "saved &mdash; leave blank to keep it" : "paste the API name";
@@ -412,20 +544,25 @@ void handleRoot() {
   html += "<label for='wigltoken'>WiGLE API token</label>"
           "<input type='password' id='wigltoken' name='wigltoken' maxlength='80' autocomplete='off' placeholder='";
   html += s.wigleToken.length() ? "saved &mdash; leave blank to keep it" : "paste the API token";
-  html += "'><div class='hint'>From your WiGLE account page. Shows rank and discoveries. "
-          "Leave a box blank to keep what's saved.</div>";
+  html += "'><div class='hint'>From your WiGLE account page. Leave a box blank to keep what's saved.</div>";
   html += "<label for='wiglat'>Check WiGLE at</label>"
           "<input type='time' id='wiglat' name='wiglat' value='" +
           clockTime(s.wigleMinute) + "'>"
           "<div class='hint'>Once a day, at this time. If the desk is off then, it checks once "
-          "the next time it is on. A failed check tries again every 15 minutes until one works. "
-          "The last numbers stay on screen until the next check.</div>";
+          "the next time it is on.</div>";
   if (wigleSaved) {
     html += "<div class='hint'><input type='checkbox' name='wigleclear' value='1'> "
             "Remove the saved WiGLE login</div>";
   }
+  html += "</div></div>";
 
   const bool wardriftSaved = s.wardriftUser.length() && s.wardriftPass.length();
+  html += "<div class='nested'>";
+  html += panelHead("Wardrift", "pg-wardrift", ScreenWardrift, s.screenOn(ScreenWardrift));
+  html += "<div class='sub'>Dashboard stats from wardrift.net.</div>";
+  html += "<div class='panel-body' id='wardrift-body'";
+  if (!s.screenOn(ScreenWardrift)) html += " hidden";
+  html += ">";
   html += "<label for='warduser'>Wardrift username</label>"
           "<input type='text' id='warduser' name='warduser' maxlength='30' autocomplete='off' value='" +
           escapeHtml(s.wardriftUser) + "'>";
@@ -433,30 +570,99 @@ void handleRoot() {
           "<input type='password' id='wardpass' name='wardpass' maxlength='80' autocomplete='off' placeholder='";
   html += s.wardriftPass.length() ? "saved &mdash; leave blank to keep it" : "password for wardrift.net";
   html += "'><div class='hint'>The API key is only for uploads, so it cannot load this page. "
-          "The desk signs in with this username and password instead. "
-          "Leave the password blank to keep the saved one.</div>";
+          "The desk signs in with this username and password instead.</div>";
   if (wardriftSaved) {
     html += "<div class='hint'><input type='checkbox' name='wardclear' value='1'> "
             "Remove the saved Wardrift login</div>";
   }
+  html += "</div></div>";
 
-  html += "<label for='ghrepos'>GitHub repos</label>"
+  html += "</div></div>";  // wardriving-body + panel
+
+  // --- GitHub ---
+  html += "<div class='panel' id='github-panel'>"
+          "<div class='panel-head'><h2>GitHub</h2><div class='panel-enables'>";
+  html += "<label class='panel-enable'><input type='checkbox' id='pg-stars' name='screen" +
+          String(ScreenStars) + "' value='1'";
+  if (s.screenOn(ScreenStars)) html += " checked";
+  html += "> Stars</label>";
+  html += "<label class='panel-enable'><input type='checkbox' id='pg-repos' name='screen" +
+          String(ScreenRepos) + "' value='1'";
+  if (s.screenOn(ScreenRepos)) html += " checked";
+  html += "> Repos</label></div></div>";
+  html += "<div class='sub'>Public repos only. No token.</div>";
+  html += "<div class='panel-body' id='github-body'";
+  if (!s.screenOn(ScreenStars) && !s.screenOn(ScreenRepos)) html += " hidden";
+  html += ">";
+  html += "<label for='ghrepos'>Repos</label>"
           "<textarea id='ghrepos' name='ghrepos' maxlength='200'>" +
           escapeHtml(s.githubRepos) + "</textarea>"
           "<div class='hint'>Up to four public repos, one per line, as owner/repo. "
-          "The desk reads the star count every 15 minutes. No token needed.</div>";
+          "The desk reads the star count every 15 minutes.</div></div></div>";
 
-  html += "<h1 style='margin-top:28px;font-size:18px'>Old School RuneScape</h1>"
-          "<div class='sub' style='margin-bottom:10px'>Optional. Turn on GE / Combat / Skills / "
-          "Boss KC under Screens. No Jagex password — public hiscores and GE prices only.</div>";
+  // --- OSRS master ---
+  const bool osrsOn = s.screenOn(ScreenOsrsGe) || s.screenOn(ScreenOsrsHiscores) ||
+                      s.screenOn(ScreenOsrsSkills) || s.screenOn(ScreenOsrsBoss);
+  html += "<div class='panel'>";
+  html += panelMaster("Old School RuneScape", "pg-osrs", "osrsmaster", osrsOn);
+  html += "<div class='sub'>Optional. Public hiscores and wiki prices only — no Jagex password. "
+          "Master Off collapses everything; page toggles still collapse their own config.</div>";
+  html += "<div class='panel-body' id='osrs-body'";
+  if (!osrsOn) html += " hidden";
+  html += ">";
 
+  html += "<div class='nested'>";
+  html += panelHead("Grand Exchange", "osrs-pg-ge", ScreenOsrsGe, s.screenOn(ScreenOsrsGe));
+  html += "<div class='sub'>1–3 items. Extra lines are dropped.</div>";
+  html += "<div class='panel-body' id='osrs-ge-body'";
+  if (!s.screenOn(ScreenOsrsGe)) html += " hidden";
+  html += ">";
+  html += "<label for='osrswatch'>Watchlist</label>"
+          "<textarea id='osrswatch' name='osrswatch' maxlength='160' rows='3'>" +
+          escapeHtml(s.osrsWatch) + "</textarea>"
+          "<div class='hint'>One per line: <code>id,name</code> — example "
+          "<code>4151,Abyssal whip</code>.</div>"
+          "<div class='linkrow'>"
+          "<a href='https://prices.runescape.wiki/osrs' target='_blank' rel='noopener'>"
+          "Find item ID (Wiki Prices)</a>"
+          "<a href='https://oldschool.runescape.wiki/' target='_blank' rel='noopener'>"
+          "OSRS Wiki</a></div>";
+  html += "<label for='osrsgemin'>Refresh (minutes)</label>"
+          "<input type='text' id='osrsgemin' name='osrsgemin' maxlength='3' inputmode='numeric' value='" +
+          String(s.osrsGeMinutes) + "'>"
+          "<div class='hint'>5–60. Default 15.</div></div></div>";
+
+  html += "<div class='nested'>";
+  html += panelHead("Combat", "osrs-pg-combat", ScreenOsrsHiscores, s.screenOn(ScreenOsrsHiscores));
+  html += "<div class='sub'>Combat level and combat skills. Uses Account below.</div></div>";
+
+  html += "<div class='nested'>";
+  html += panelHead("Skills", "osrs-pg-skills", ScreenOsrsSkills, s.screenOn(ScreenOsrsSkills));
+  html += "<div class='sub'>All skills. Uses Account below.</div></div>";
+
+  html += "<div class='nested'>";
+  html += panelHead("Boss KC", "osrs-pg-boss", ScreenOsrsBoss, s.screenOn(ScreenOsrsBoss));
+  html += "<div class='sub'>Up to 3 bosses. Match the official hiscores activity name.</div>";
+  html += "<div class='panel-body' id='osrs-boss-body'";
+  if (!s.screenOn(ScreenOsrsBoss)) html += " hidden";
+  html += ">";
+  html += "<label for='osrsbosses'>Boss list</label>"
+          "<textarea id='osrsbosses' name='osrsbosses' maxlength='240' rows='3'>" +
+          escapeHtml(s.osrsBosses) + "</textarea>"
+          "<div class='hint'>One per line: <code>Activity Name|Short</code> — example "
+          "<code>Theatre of Blood|ToB</code>.</div></div></div>";
+
+  html += "<div class='nested' id='osrs-account-panel'";
+  if (!s.screenOn(ScreenOsrsHiscores) && !s.screenOn(ScreenOsrsSkills) &&
+      !s.screenOn(ScreenOsrsBoss)) {
+    html += " hidden";
+  }
+  html += "><h2>Account</h2>"
+          "<div class='sub'>Shared by Combat, Skills, and Boss KC.</div>";
   html += "<label for='osrsrsn'>RuneScape name (RSN)</label>"
           "<input type='text' id='osrsrsn' name='osrsrsn' maxlength='12' value='" +
-          escapeHtml(s.osrsRsn) + "'>"
-          "<div class='hint'>Used by Combat, Skills, and Boss KC. Type it exactly as in-game, "
-          "including spaces (e.g. <code>Two Toes Tim</code>). Leave blank to skip those pages."
-          "</div>";
-
+          escapeHtml(s.osrsRsn) + "' autocomplete='off' spellcheck='false'>"
+          "<div class='hint'>Exact in-game name, including spaces.</div>";
   html += "<label for='osrsmode'>Hiscores mode</label><select id='osrsmode' name='osrsmode'>";
   const char* modeLabels[] = {"Main", "Ironman", "Hardcore", "Ultimate", "Group"};
   for (uint8_t m = 0; m <= 4; m++) {
@@ -465,50 +671,12 @@ void handleRoot() {
     html += ">" + String(modeLabels[m]) + "</option>";
   }
   html += "</select>";
-
-  html += "<label for='osrswatch'>GE watchlist</label>"
-          "<textarea id='osrswatch' name='osrswatch' maxlength='160'>" +
-          escapeHtml(s.osrsWatch) + "</textarea>"
-          "<div class='hint'>1–3 items, one per line, as <code>id,name</code> "
-          "(example: <code>4151,Abyssal whip</code>). Layout grows with the list. "
-          "Extra lines beyond 3 are dropped. "
-          "Look up ids on "
-          "<a href='https://prices.runescape.wiki/osrs' target='_blank' rel='noopener'>"
-          "OSRS Wiki Prices</a> "
-          "(search an item — the number in the URL is the id), "
-          "or on the item’s page on the "
-          "<a href='https://oldschool.runescape.wiki/' target='_blank' rel='noopener'>"
-          "Old School RuneScape Wiki</a> "
-          "(Item ID in the info box).</div>";
-
-  html += "<label for='osrsbosses'>Boss KC list</label>"
-          "<textarea id='osrsbosses' name='osrsbosses' maxlength='240'>" +
-          escapeHtml(s.osrsBosses) + "</textarea>"
-          "<div class='hint'>Up to 3 lines as <code>Activity Name|Short</code> "
-          "(example: <code>Theatre of Blood|ToB</code>). Match the official hiscores "
-          "activity name. Common: Zulrah, Vorkath, Chambers of Xeric, Tombs of Amascut.</div>";
-
-  html += "<label for='osrsgemin'>GE refresh (minutes)</label>"
-          "<input type='text' id='osrsgemin' name='osrsgemin' maxlength='3' inputmode='numeric' value='" +
-          String(s.osrsGeMinutes) + "'>"
-          "<div class='hint'>5–60. Default 15.</div>";
-
   html += "<label for='osrshmin'>Hiscores refresh (minutes)</label>"
           "<input type='text' id='osrshmin' name='osrshmin' maxlength='3' inputmode='numeric' value='" +
           String(s.osrsHiscoresMinutes) + "'>"
-          "<div class='hint'>15–120. Default 30. Shared by Combat, Skills, and Boss KC.</div>";
+          "<div class='hint'>15–120. Default 30.</div></div>";
 
-  html += "<label>Temperature units</label><div class='units'>";
-  html += String("<label><input type='radio' name='units' value='F'") +
-          (s.fahrenheit ? " checked" : "") + "> &deg;F</label>";
-  html += String("<label><input type='radio' name='units' value='C'") +
-          (s.fahrenheit ? "" : " checked") + "> &deg;C</label></div>";
-
-  html += "<label>Clock</label><div class='units'>";
-  html += String("<label><input type='radio' name='clock' value='12'") +
-          (s.clock24h ? "" : " checked") + "> 12-hour (1:07 PM)</label>";
-  html += String("<label><input type='radio' name='clock' value='24'") +
-          (s.clock24h ? " checked" : "") + "> 24-hour (13:07)</label></div>";
+  html += "</div></div>";  // osrs-body + panel
 
   html += "<label>Desk pet</label><div class='units'>";
   html += String("<label><input type='radio' name='petmode' value='off'") +
@@ -586,8 +754,12 @@ void handleRoot() {
   html += "<p class='hint'>To change the Wi-Fi network, hold a finger on the screen for 5 seconds.</p>";
   html += FPSTR(PAGE_SCRIPT);
   html += FPSTR(PAGE_SCRIPT_2);
+  html += FPSTR(PAGE_SCRIPT_OSRS);
   html += "</body></html>";
 
+  // Avoid stale collapse JS after firmware updates (Safari likes to keep GET /).
+  server.sendHeader("Cache-Control", "no-store, no-cache, must-revalidate");
+  server.sendHeader("Pragma", "no-cache");
   server.send(200, "text/html; charset=utf-8", html);
 }
 
@@ -718,22 +890,37 @@ void handleSave() {
     const long bright = server.arg("ledbright").toInt();
     if (bright >= 1 && bright <= 100) s.ledBrightness = static_cast<uint8_t>(bright);
   }
-  uint16_t screens = 1u << ScreenStatus;
-  for (uint8_t i = 0; i < ScreenStatus; i++) {
-    if (i == ScreenOsrsCombat) continue;  // folded into ScreenOsrsHiscores (Combat)
-    if (server.hasArg("screen" + String(i))) screens |= 1u << i;
+  // Home is always on. Status is always on. Masters gate nested screen bits.
+  uint16_t screens = (1u << ScreenStatus) | (1u << ScreenHome);
+  if (server.hasArg("screen" + String(ScreenHourly))) screens |= 1u << ScreenHourly;
+  if (server.hasArg("wardriving")) {
+    if (server.hasArg("screen" + String(ScreenBadge))) screens |= 1u << ScreenBadge;
+    if (server.hasArg("screen" + String(ScreenWigle))) screens |= 1u << ScreenWigle;
+    if (server.hasArg("screen" + String(ScreenWardrift))) screens |= 1u << ScreenWardrift;
   }
-  if ((screens & ~(1u << ScreenStatus)) == 0) screens |= 1u << ScreenHome;
+  if (server.hasArg("screen" + String(ScreenStars))) screens |= 1u << ScreenStars;
+  if (server.hasArg("screen" + String(ScreenRepos))) screens |= 1u << ScreenRepos;
+  if (server.hasArg("osrsmaster")) {
+    if (server.hasArg("screen" + String(ScreenOsrsGe))) screens |= 1u << ScreenOsrsGe;
+    if (server.hasArg("screen" + String(ScreenOsrsHiscores))) screens |= 1u << ScreenOsrsHiscores;
+    if (server.hasArg("screen" + String(ScreenOsrsSkills))) screens |= 1u << ScreenOsrsSkills;
+    if (server.hasArg("screen" + String(ScreenOsrsBoss))) screens |= 1u << ScreenOsrsBoss;
+  }
   s.screens = screens;
-  // Missing radio (should not happen) stays Off — never invent a source.
   if (server.hasArg("hstripsrc")) {
     s.homeStripSource = static_cast<uint8_t>(server.arg("hstripsrc").toInt());
   } else {
     s.homeStripSource = static_cast<uint8_t>(HomeStripSource::Off);
   }
-  for (int i = 0; i < home_strip::LINES; i++) {
-    const String key = "hstrip" + String(i);
-    s.homeStripField[i] = server.hasArg(key) ? static_cast<uint8_t>(server.arg(key).toInt()) : 0;
+  if (s.homeStripSource == static_cast<uint8_t>(HomeStripSource::Osrs)) {
+    s.homeStripField[0] = 0;
+    s.homeStripField[1] = 1;
+    s.homeStripField[2] = 2;
+  } else {
+    for (int i = 0; i < home_strip::LINES; i++) {
+      const String key = "hstrip" + String(i);
+      s.homeStripField[i] = server.hasArg(key) ? static_cast<uint8_t>(server.arg(key).toInt()) : 0;
+    }
   }
   home_strip::clamp(s);
   theme::setAccent(s.accent);

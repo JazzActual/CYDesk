@@ -281,9 +281,10 @@ void loop() {
     }
     if (settings.screenOn(ScreenStars) || settings.screenOn(ScreenRepos)) github::update(settings);
     if (settings.screenOn(ScreenOsrsGe)) osrs::ge::update(settings);
-    // Hiscores fetch feeds Combat / Skills / Boss KC.
-    if (settings.screenOn(ScreenOsrsHiscores) || settings.screenOn(ScreenOsrsSkills) ||
-        settings.screenOn(ScreenOsrsBoss)) {
+    // Hiscores fetch feeds Combat / Skills / Boss KC, and the Home strip when
+    // the strip source is OSRS (even if those pages are off).
+    if ((homeOn && strip == HomeStripSource::Osrs) || settings.screenOn(ScreenOsrsHiscores) ||
+        settings.screenOn(ScreenOsrsSkills) || settings.screenOn(ScreenOsrsBoss)) {
       osrs::hiscores::update(settings);
     }
     // Redraw the visible page when an OSRS fetch finishes (same idea as weather).
