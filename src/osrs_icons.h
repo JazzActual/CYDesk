@@ -1,5 +1,6 @@
-// OSRS icon lookup. v1 ships letter-fallback gutters; baked RGB565 sprites
-// can be added later without changing the draw call sites.
+// OSRS icon lookup. Skills/items may be PROGMEM-baked; boss sprites come from
+// the on-demand RAM/NVS cache (configured bosses only). Letter fallback when
+// missing.
 #pragma once
 #include <Arduino.h>
 #include <TFT_eSPI.h>

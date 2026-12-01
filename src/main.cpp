@@ -39,6 +39,7 @@
 #include "osrs_ge_service.h"
 #include "osrs_hiscores_page.h"
 #include "osrs_hiscores_service.h"
+#include "osrs_icon_fetch.h"
 #include "osrs_skills_page.h"
 #include "ota.h"
 #include "pages.h"
@@ -139,6 +140,7 @@ void serviceSettingsPage() {
     github::prepare(settings);
     osrs::ge::prepare(settings);
     osrs::hiscores::prepare(settings);
+    osrs::icons::prepareBosses(settings);  // force icon fetch for new bosses
     rgb_led::apply(settings);  // saved LED color (also ends a live preview)
     applyScreens();
     pages.redraw();
@@ -210,6 +212,7 @@ void setup() {
 
   settings.load();
   rgb_led::apply(settings);
+  osrs::icons::prepareBosses(settings);
   applyScreens();
   prepareWifi();
 
@@ -287,15 +290,26 @@ void loop() {
         settings.screenOn(ScreenOsrsSkills) || settings.screenOn(ScreenOsrsBoss)) {
       osrs::hiscores::update(settings);
     }
+    // Boss icons: download only the configured bosses, immediately after a
+    // list change — not gated on the hiscores refresh minutes.
+    if (settings.screenOn(ScreenOsrsBoss) ||
+        (homeOn && strip == HomeStripSource::Osrs && settings.osrsBosses.length())) {
+      osrs::icons::updateBosses(settings);
+    }
     // Redraw the visible page when an OSRS fetch finishes (same idea as weather).
     static uint32_t osrsGeGen = 0;
     static uint32_t osrsHsGen = 0;
+    static uint32_t osrsBossIconGen = 0;
     if (osrs::ge::generation() != osrsGeGen) {
       osrsGeGen = osrs::ge::generation();
       pages.dataChanged();
     }
     if (osrs::hiscores::generation() != osrsHsGen) {
       osrsHsGen = osrs::hiscores::generation();
+      pages.dataChanged();
+    }
+    if (osrs::icons::bossGeneration() != osrsBossIconGen) {
+      osrsBossIconGen = osrs::icons::bossGeneration();
       pages.dataChanged();
     }
   } else if (weather::takeChanged()) {
