@@ -123,6 +123,15 @@ const char PAGE_HEAD[] PROGMEM = R"HTML(<!DOCTYPE html>
    border:1px solid #1d3a4a;border-radius:8px;padding:10px;font-size:16px}
  select:focus{border-color:var(--accent,#00e5ff);outline:none}
  .hint{color:#5d7b8c;font-size:12px;margin-top:4px}
+ .hint code{color:#9eb6c4}
+ .panel{margin-top:18px;padding:12px 14px 10px;background:#0c1822;border:1px solid #1d3a4a;border-radius:10px}
+ .panel>h2{color:var(--accent,#00e5ff);font-size:14px;font-weight:600;letter-spacing:.06em;
+   text-transform:uppercase;margin:0 0 6px}
+ .panel>.sub{margin:0 0 10px}
+ .panel label{margin-top:12px}
+ .panel label:first-of-type{margin-top:4px}
+ .linkrow{margin-top:6px;font-size:13px}
+ .linkrow a{margin-right:14px}
  .color-row{display:flex;align-items:center;gap:12px}
  input[type=color]{width:72px;height:42px;padding:3px;background:#0f2531;border:1px solid #1d3a4a;border-radius:8px}
  #accent-hex{font-size:16px;letter-spacing:.04em}
@@ -310,18 +319,18 @@ void handleRoot() {
           "two minutes). Mixed colors depend on the LED; pure red, green, and blue look best.</div>";
 
   html += "<label>Screens</label><div class='screens'>";
-  // ScreenOsrsCombat is a folded legacy index — skip it in the form.
+  // Core pages only here. OSRS pages are toggled in the OSRS panel below.
+  // ScreenOsrsCombat is a folded legacy index — never shown.
   const char* screenNames[] = {"Home", "Hourly", "Badge", "WiGLE", "Wardrift", "Stars", "Repos",
                                "GE", "Combat", "Combat", "Skills", "Boss KC"};
-  for (uint8_t i = 0; i < ScreenStatus; i++) {
-    if (i == ScreenOsrsCombat) continue;
+  for (uint8_t i = 0; i < ScreenOsrsGe; i++) {
     html += "<label><input type='checkbox' name='screen" + String(i) + "' value='1'";
     if (s.screenOn(i)) html += " checked";
     html += "> " + String(screenNames[i]) + "</label>";
   }
   html += "</div><div class='hint'>A tap skips any screen that is off. "
           "Status always stays on. Home stays on if every other box is cleared. "
-          "GE, Combat, Skills, and Boss KC start off until you turn them on.</div>";
+          "OSRS pages are under Old School RuneScape below.</div>";
 
   // Home strip: one source, three fields. Field menus are filled by the script.
   html += "<label>Home strip</label><div class='units'>";
@@ -447,16 +456,30 @@ void handleRoot() {
           "The desk reads the star count every 15 minutes. No token needed.</div>";
 
   html += "<h1 style='margin-top:28px;font-size:18px'>Old School RuneScape</h1>"
-          "<div class='sub' style='margin-bottom:10px'>Optional. Turn on GE / Combat / Skills / "
-          "Boss KC under Screens. No Jagex password — public hiscores and GE prices only.</div>";
+          "<div class='sub'>Optional. Public hiscores and wiki prices only — no Jagex password.</div>";
 
+  // --- Pages ---
+  html += "<div class='panel'><h2>Pages</h2>"
+          "<div class='sub'>Turn on the ones you want in the tap cycle. All start off.</div>"
+          "<div class='screens'>";
+  const uint8_t osrsScreens[] = {ScreenOsrsGe, ScreenOsrsHiscores, ScreenOsrsSkills, ScreenOsrsBoss};
+  const char* osrsScreenNames[] = {"GE", "Combat", "Skills", "Boss KC"};
+  for (uint8_t n = 0; n < 4; n++) {
+    const uint8_t i = osrsScreens[n];
+    html += "<label><input type='checkbox' name='screen" + String(i) + "' value='1'";
+    if (s.screenOn(i)) html += " checked";
+    html += "> " + String(osrsScreenNames[n]) + "</label>";
+  }
+  html += "</div></div>";
+
+  // --- Account ---
+  html += "<div class='panel'><h2>Account</h2>"
+          "<div class='sub'>Shared by Combat, Skills, and Boss KC.</div>";
   html += "<label for='osrsrsn'>RuneScape name (RSN)</label>"
           "<input type='text' id='osrsrsn' name='osrsrsn' maxlength='12' value='" +
-          escapeHtml(s.osrsRsn) + "'>"
-          "<div class='hint'>Used by Combat, Skills, and Boss KC. Type it exactly as in-game, "
-          "including spaces (e.g. <code>Two Toes Tim</code>). Leave blank to skip those pages."
+          escapeHtml(s.osrsRsn) + "' autocomplete='off' spellcheck='false'>"
+          "<div class='hint'>Exact in-game name, including spaces. Leave blank to skip those pages."
           "</div>";
-
   html += "<label for='osrsmode'>Hiscores mode</label><select id='osrsmode' name='osrsmode'>";
   const char* modeLabels[] = {"Main", "Ironman", "Hardcore", "Ultimate", "Group"};
   for (uint8_t m = 0; m <= 4; m++) {
@@ -464,39 +487,42 @@ void handleRoot() {
     if (s.osrsMode == m) html += " selected";
     html += ">" + String(modeLabels[m]) + "</option>";
   }
-  html += "</select>";
+  html += "</select></div>";
 
-  html += "<label for='osrswatch'>GE watchlist</label>"
-          "<textarea id='osrswatch' name='osrswatch' maxlength='160'>" +
+  // --- Grand Exchange ---
+  html += "<div class='panel'><h2>Grand Exchange</h2>"
+          "<div class='sub'>1–3 items. Extra lines are dropped.</div>";
+  html += "<label for='osrswatch'>Watchlist</label>"
+          "<textarea id='osrswatch' name='osrswatch' maxlength='160' rows='3'>" +
           escapeHtml(s.osrsWatch) + "</textarea>"
-          "<div class='hint'>1–3 items, one per line, as <code>id,name</code> "
-          "(example: <code>4151,Abyssal whip</code>). Layout grows with the list. "
-          "Extra lines beyond 3 are dropped. "
-          "Look up ids on "
+          "<div class='hint'>One per line: <code>id,name</code> — example "
+          "<code>4151,Abyssal whip</code>.</div>"
+          "<div class='linkrow'>"
           "<a href='https://prices.runescape.wiki/osrs' target='_blank' rel='noopener'>"
-          "OSRS Wiki Prices</a> "
-          "(search an item — the number in the URL is the id), "
-          "or on the item’s page on the "
+          "Find item ID (Wiki Prices)</a>"
           "<a href='https://oldschool.runescape.wiki/' target='_blank' rel='noopener'>"
-          "Old School RuneScape Wiki</a> "
-          "(Item ID in the info box).</div>";
-
-  html += "<label for='osrsbosses'>Boss KC list</label>"
-          "<textarea id='osrsbosses' name='osrsbosses' maxlength='240'>" +
-          escapeHtml(s.osrsBosses) + "</textarea>"
-          "<div class='hint'>Up to 3 lines as <code>Activity Name|Short</code> "
-          "(example: <code>Theatre of Blood|ToB</code>). Match the official hiscores "
-          "activity name. Common: Zulrah, Vorkath, Chambers of Xeric, Tombs of Amascut.</div>";
-
-  html += "<label for='osrsgemin'>GE refresh (minutes)</label>"
+          "OSRS Wiki</a>"
+          "</div>"
+          "<div class='hint'>On Wiki Prices, search an item — the number in the URL is the id. "
+          "On the OSRS Wiki item page, use Item ID in the info box.</div>";
+  html += "<label for='osrsgemin'>Refresh (minutes)</label>"
           "<input type='text' id='osrsgemin' name='osrsgemin' maxlength='3' inputmode='numeric' value='" +
           String(s.osrsGeMinutes) + "'>"
-          "<div class='hint'>5–60. Default 15.</div>";
+          "<div class='hint'>5–60. Default 15.</div></div>";
 
+  // --- Boss KC + shared hiscores refresh ---
+  html += "<div class='panel'><h2>Boss KC</h2>"
+          "<div class='sub'>Up to 3 bosses. Match the official hiscores activity name.</div>";
+  html += "<label for='osrsbosses'>Boss list</label>"
+          "<textarea id='osrsbosses' name='osrsbosses' maxlength='240' rows='3'>" +
+          escapeHtml(s.osrsBosses) + "</textarea>"
+          "<div class='hint'>One per line: <code>Activity Name|Short</code> — example "
+          "<code>Theatre of Blood|ToB</code>. Common: Zulrah, Vorkath, Chambers of Xeric, "
+          "Tombs of Amascut.</div>";
   html += "<label for='osrshmin'>Hiscores refresh (minutes)</label>"
           "<input type='text' id='osrshmin' name='osrshmin' maxlength='3' inputmode='numeric' value='" +
           String(s.osrsHiscoresMinutes) + "'>"
-          "<div class='hint'>15–120. Default 30. Shared by Combat, Skills, and Boss KC.</div>";
+          "<div class='hint'>15–120. Default 30. Shared by Combat, Skills, and Boss KC.</div></div>";
 
   html += "<label>Temperature units</label><div class='units'>";
   html += String("<label><input type='radio' name='units' value='F'") +
