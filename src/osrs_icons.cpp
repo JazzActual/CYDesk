@@ -57,8 +57,12 @@ void drawOrLetter(TFT_eSPI& tft, int x, int y, int size, const Sprite& sprite, c
   if (sprite.pixels && sprite.w > 0 && sprite.h > 0) {
     const int dx = x + (size - sprite.w) / 2;
     const int dy = y + (size - sprite.h) / 2;
-    // ESP32 maps PROGMEM into addressable flash; pushImage reads it fine.
+    // TFT_eSPI expects byte-swapped RGB565 on this panel; without the swap
+    // inventory sprites read as purple/green noise.
+    const bool prev = tft.getSwapBytes();
+    tft.setSwapBytes(true);
     tft.pushImage(dx, dy, sprite.w, sprite.h, sprite.pixels);
+    tft.setSwapBytes(prev);
     return;
   }
   tft.fillRect(x, y, size, size, muted);
