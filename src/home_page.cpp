@@ -67,7 +67,7 @@ struct Place {
 };
 
 // On 320×240 these are the positions that were checked on the board:
-// icon (240, 158), sun columns 238 and 288, times at y=141.
+// icon (240, 158), sun columns ~230 and 288, times at y=141.
 // On 480×320 the icon grows a little and stays bottom-right.
 const Place& place(TFT_eSPI& tft) {
   static Place p;
@@ -85,8 +85,9 @@ const Place& place(TFT_eSPI& tft) {
   p.precipY = p.iconY + p.icon * 39 / 72;
   p.humidityY = p.iconY + p.icon * 59 / 72;
   p.sunX[1] = w - 32;
-  p.sunX[0] = p.sunX[1] - 50;
-  p.sunAreaX = w - 110;
+  // Was 50 center-to-center; a bit more air between last/next sun events.
+  p.sunX[0] = p.sunX[1] - 58;
+  p.sunAreaX = w - 118;
   p.sunIconY = p.iconY - 39;
   p.sunTimeY = p.sunIconY + 22;
   return p;
