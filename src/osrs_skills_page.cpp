@@ -43,9 +43,9 @@ void drawGrid(TFT_eSPI& tft, const Settings& settings) {
     return;
   }
 
-  // All 23 skills (combat + non-combat) + total level in the header.
+  // All skills (combat + non-combat, including Sailing) + total in the header.
   constexpr int cols = 6;
-  constexpr int rows = 4;  // 24 cells; last left blank
+  constexpr int rows = 4;  // 24 cells fills SkillCount (incl. Sailing)
   const int headerH = 22;
   const int top = headerH;
   const int gridW = tft.width() - 2 * MARGIN;

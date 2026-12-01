@@ -1,4 +1,4 @@
-// OSRS Skills page: all 23 skills + total level.
+// OSRS Skills page: all skills (incl. Sailing) + total level.
 #pragma once
 #include "pages.h"
 #include "settings.h"

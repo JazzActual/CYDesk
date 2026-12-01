@@ -11,12 +11,12 @@ const char* kSkillNames[SkillCount] = {
     "Prayer",       "Magic",       "Cooking",     "Woodcutting", "Fletching",
     "Fishing",      "Firemaking",  "Crafting",    "Smithing",  "Mining",
     "Herblore",     "Agility",     "Thieving",    "Slayer",    "Farming",
-    "Runecraft",    "Hunter",      "Construction"};
+    "Runecraft",    "Hunter",      "Construction", "Sailing"};
 
 const char* kSkillShort[SkillCount] = {
     "Atk", "Def", "Str", "HP",  "Rng", "Pry", "Mag", "Cook", "WC",  "Flet",
     "Fish", "FM",  "Craft", "Smth", "Mine", "Herb", "Agil", "Thiev", "Slay",
-    "Farm", "RC",  "Hunt", "Con"};
+    "Farm", "RC",  "Hunt", "Con", "Sail"};
 
 // Cumulative XP to reach each level (index = level). xpForLevel[1] = 0.
 // Built once from the official OSRS formula.

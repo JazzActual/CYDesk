@@ -55,6 +55,7 @@ SKILLS = [
     "Runecraft",
     "Hunter",
     "Construction",
+    "Sailing",
 ]
 
 # Popular GE ids to bake (watchlist may use any of these; others → letter).
