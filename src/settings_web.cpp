@@ -130,8 +130,12 @@ const char PAGE_HEAD[] PROGMEM = R"HTML(<!DOCTYPE html>
  .panel>.sub{margin:0 0 10px}
  .panel label{margin-top:12px}
  .panel label:first-of-type{margin-top:4px}
+ .panel[hidden]{display:none!important}
  .linkrow{margin-top:6px;font-size:13px}
  .linkrow a{margin-right:14px}
+ .osrs-pages{display:grid;grid-template-columns:1fr 1fr;gap:4px 12px}
+ @media (max-width:420px){.osrs-pages{grid-template-columns:1fr}}
+ .osrs-pages label{margin:6px 0}
  .color-row{display:flex;align-items:center;gap:12px}
  input[type=color]{width:72px;height:42px;padding:3px;background:#0f2531;border:1px solid #1d3a4a;border-radius:8px}
  #accent-hex{font-size:16px;letter-spacing:.04em}
@@ -248,6 +252,45 @@ const char PAGE_SCRIPT_2[] PROGMEM = R"HTML(<script>
       color.value=v; on.checked=true; changed();
     });
   });
+})();
+</script>)HTML";
+
+// Progressive disclosure for OSRS panels: hide when the matching page is off,
+// but leave fields in the DOM so Save keeps their values.
+const char PAGE_SCRIPT_OSRS[] PROGMEM = R"HTML(<script>
+(function(){
+  var ge=document.getElementById('osrs-pg-ge');
+  var combat=document.getElementById('osrs-pg-combat');
+  var skills=document.getElementById('osrs-pg-skills');
+  var boss=document.getElementById('osrs-pg-boss');
+  var account=document.getElementById('osrs-account-panel');
+  var gePanel=document.getElementById('osrs-ge-panel');
+  var bossPanel=document.getElementById('osrs-boss-panel');
+  var hint=document.getElementById('osrs-empty-hint');
+  var rsn=document.getElementById('osrsrsn');
+  var watch=document.getElementById('osrswatch');
+  var bosses=document.getElementById('osrsbosses');
+  if(!ge||!account||!gePanel||!bossPanel) return;
+  function on(el){return !!(el&&el.checked);}
+  function filled(el){return !!(el&&String(el.value||'').replace(/\s+/g,'').length);}
+  function show(el, yes){
+    if(!el) return;
+    if(yes) el.removeAttribute('hidden');
+    else el.setAttribute('hidden','');
+  }
+  function sync(){
+    var showAccount=on(combat)||on(skills)||on(boss)||filled(rsn);
+    var showGe=on(ge)||filled(watch);
+    var showBoss=on(boss)||filled(bosses);
+    show(account, showAccount);
+    show(gePanel, showGe);
+    show(bossPanel, showBoss);
+    show(hint, !(showAccount||showGe||showBoss));
+  }
+  [ge,combat,skills,boss].forEach(function(el){
+    if(el) el.addEventListener('change', sync);
+  });
+  sync();
 })();
 </script>)HTML";
 
@@ -459,21 +502,25 @@ void handleRoot() {
           "<div class='sub'>Optional. Public hiscores and wiki prices only — no Jagex password.</div>";
 
   // --- Pages ---
-  html += "<div class='panel'><h2>Pages</h2>"
-          "<div class='sub'>Turn on the ones you want in the tap cycle. All start off.</div>"
-          "<div class='screens'>";
+  html += "<div class='panel' id='osrs-pages-panel'><h2>Pages</h2>"
+          "<div class='sub'>All start off. Turn a page on to show its settings.</div>"
+          "<div class='screens osrs-pages'>";
   const uint8_t osrsScreens[] = {ScreenOsrsGe, ScreenOsrsHiscores, ScreenOsrsSkills, ScreenOsrsBoss};
   const char* osrsScreenNames[] = {"GE", "Combat", "Skills", "Boss KC"};
+  const char* osrsScreenIds[] = {"osrs-pg-ge", "osrs-pg-combat", "osrs-pg-skills", "osrs-pg-boss"};
   for (uint8_t n = 0; n < 4; n++) {
     const uint8_t i = osrsScreens[n];
-    html += "<label><input type='checkbox' name='screen" + String(i) + "' value='1'";
+    html += "<label><input type='checkbox' id='" + String(osrsScreenIds[n]) + "' name='screen" +
+            String(i) + "' value='1'";
     if (s.screenOn(i)) html += " checked";
     html += "> " + String(osrsScreenNames[n]) + "</label>";
   }
-  html += "</div></div>";
+  html += "</div>"
+          "<div class='hint' id='osrs-empty-hint' hidden>Turn a page on to configure account, "
+          "GE, or bosses. Saved values stay until you clear them.</div></div>";
 
-  // --- Account ---
-  html += "<div class='panel'><h2>Account</h2>"
+  // --- Account (shown when Combat/Skills/Boss on, or RSN already saved) ---
+  html += "<div class='panel' id='osrs-account-panel'><h2>Account</h2>"
           "<div class='sub'>Shared by Combat, Skills, and Boss KC.</div>";
   html += "<label for='osrsrsn'>RuneScape name (RSN)</label>"
           "<input type='text' id='osrsrsn' name='osrsrsn' maxlength='12' value='" +
@@ -487,10 +534,14 @@ void handleRoot() {
     if (s.osrsMode == m) html += " selected";
     html += ">" + String(modeLabels[m]) + "</option>";
   }
-  html += "</select></div>";
+  html += "</select>";
+  html += "<label for='osrshmin'>Hiscores refresh (minutes)</label>"
+          "<input type='text' id='osrshmin' name='osrshmin' maxlength='3' inputmode='numeric' value='" +
+          String(s.osrsHiscoresMinutes) + "'>"
+          "<div class='hint'>15–120. Default 30. Shared by Combat, Skills, and Boss KC.</div></div>";
 
-  // --- Grand Exchange ---
-  html += "<div class='panel'><h2>Grand Exchange</h2>"
+  // --- Grand Exchange (shown when GE on, or watchlist non-empty) ---
+  html += "<div class='panel' id='osrs-ge-panel'><h2>Grand Exchange</h2>"
           "<div class='sub'>1–3 items. Extra lines are dropped.</div>";
   html += "<label for='osrswatch'>Watchlist</label>"
           "<textarea id='osrswatch' name='osrswatch' maxlength='160' rows='3'>" +
@@ -510,19 +561,15 @@ void handleRoot() {
           String(s.osrsGeMinutes) + "'>"
           "<div class='hint'>5–60. Default 15.</div></div>";
 
-  // --- Boss KC + shared hiscores refresh ---
-  html += "<div class='panel'><h2>Boss KC</h2>"
+  // --- Boss KC (shown when Boss page on, or boss list non-empty) ---
+  html += "<div class='panel' id='osrs-boss-panel'><h2>Boss KC</h2>"
           "<div class='sub'>Up to 3 bosses. Match the official hiscores activity name.</div>";
   html += "<label for='osrsbosses'>Boss list</label>"
           "<textarea id='osrsbosses' name='osrsbosses' maxlength='240' rows='3'>" +
           escapeHtml(s.osrsBosses) + "</textarea>"
           "<div class='hint'>One per line: <code>Activity Name|Short</code> — example "
           "<code>Theatre of Blood|ToB</code>. Common: Zulrah, Vorkath, Chambers of Xeric, "
-          "Tombs of Amascut.</div>";
-  html += "<label for='osrshmin'>Hiscores refresh (minutes)</label>"
-          "<input type='text' id='osrshmin' name='osrshmin' maxlength='3' inputmode='numeric' value='" +
-          String(s.osrsHiscoresMinutes) + "'>"
-          "<div class='hint'>15–120. Default 30. Shared by Combat, Skills, and Boss KC.</div></div>";
+          "Tombs of Amascut.</div></div>";
 
   html += "<label>Temperature units</label><div class='units'>";
   html += String("<label><input type='radio' name='units' value='F'") +
@@ -612,6 +659,7 @@ void handleRoot() {
   html += "<p class='hint'>To change the Wi-Fi network, hold a finger on the screen for 5 seconds.</p>";
   html += FPSTR(PAGE_SCRIPT);
   html += FPSTR(PAGE_SCRIPT_2);
+  html += FPSTR(PAGE_SCRIPT_OSRS);
   html += "</body></html>";
 
   server.send(200, "text/html; charset=utf-8", html);
