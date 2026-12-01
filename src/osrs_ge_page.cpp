@@ -120,7 +120,7 @@ void drawTrend(TFT_eSPI& tft, int itemIndex, int top) {
 void drawHero(TFT_eSPI& tft, const osrs::ge::Quote& q) {
   // Icon is the visual center on a soft gray circular vignette that fades to
   // navy. Sprite is round-masked so square edges never show. No accent rings,
-  // no white/parchment tile. 72 = 3× baked 24; 96 = 4× on taller panels.
+  // no white/parchment tile. On-demand sprites are 16 px → 4×/6× nearest-neighbor.
   const int cx = tft.width() / 2;
   const int iconSize = layout::tall(tft) ? 96 : 72;
   const int fade = 12;  // gray → navy band outside the icon

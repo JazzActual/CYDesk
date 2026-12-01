@@ -14,8 +14,9 @@ namespace osrs {
 namespace icons {
 namespace {
 
-// Same UA story as GE / hiscores: setUserAgent required; HTTP/1.1 + getString
-// for Cloudflare chunked replies.
+// Same UA story as GE / hiscores: setUserAgent required; HTTP/1.1.
+// Icon PNGs are streamed into a small capped heap buffer — never getString()
+// a full image (that OOM'd 2.8" boards after on-demand GE icons landed).
 constexpr const char* UA = "CYDesk-OSRS/0.1 (contact: cydesk.local)";
 constexpr const char* NVS_NAMESPACE = "cydesk";
 constexpr const char* NVS_BOSS_KEY = "osrsbic";
@@ -30,8 +31,14 @@ constexpr uint32_t kNavyArgb = 0xFF0A1018u;
 // Magenta chroma for GE inventory holes (matches osrs_icons::kChroma / bake).
 constexpr uint16_t kChroma565 = 0xF81F;
 constexpr uint32_t kChromaArgb = 0xFFFF00FFu;
-// Decode source capped so the PNG work buffer stays small.
-constexpr int kMaxSrc = 64;
+// Decode scratch capped (boss wiki thumbs are 32 px; inventory art is small).
+// Kept modest so the RGB565 work buffer stays a few KB — not 64×64.
+constexpr int kMaxSrc = 48;
+// Inventory / wiki icon PNGs are tiny; hard-cap so a fat reply cannot OOM.
+constexpr int kMaxPngBytes = 16 * 1024;
+// Headroom for PNGdec inflate + kMaxSrc RGB565 scratch (not the PNG body).
+constexpr uint32_t kDecodeHeapMin = 28 * 1024;
+constexpr uint8_t kItemNvsVer = 2;  // 16×16 slots (v1 was 24×24)
 
 struct BossSlot {
   char key[48] = {};
@@ -246,7 +253,7 @@ void punchItemHoles(uint16_t* pixels, int count) {
 
 bool decodePng(const uint8_t* data, int len, uint16_t* dest, int destSize, bool punchBg) {
   if (!data || len < 32 || !dest || destSize <= 0) return false;
-  if (ESP.getMaxAllocHeap() < 52 * 1024) {
+  if (ESP.getMaxAllocHeap() < kDecodeHeapMin) {
     Serial.printf("[osrs-icons] skip decode heap %u\n", ESP.getMaxAllocHeap());
     return false;
   }
@@ -289,35 +296,86 @@ bool decodePng(const uint8_t* data, int len, uint16_t* dest, int destSize, bool 
 
   scaleInto(src, w, h, dest, destSize);
   free(src);
+  src = nullptr;
   if (punchBg) punchItemHoles(dest, destSize * destSize);
   return true;
+}
+
+// Stream into a capped heap buffer. Never keep a String of the PNG body.
+bool readPngBody(HTTPClient& http, uint8_t* buf, int cap, int& outLen) {
+  outLen = 0;
+  if (!buf || cap < 32) return false;
+  const int cl = http.getSize();
+  if (cl > cap) {
+    Serial.printf("[osrs-icons] png Content-Length %d > %d\n", cl, cap);
+    return false;
+  }
+  WiFiClient* stream = http.getStreamPtr();
+  if (!stream) return false;
+
+  const uint32_t start = millis();
+  while (outLen < cap && millis() - start < HTTP_TIMEOUT_MS) {
+    if (!http.connected() && !stream->available()) break;
+    const int avail = stream->available();
+    if (avail <= 0) {
+      delay(1);
+      continue;
+    }
+    const int want = cap - outLen;
+    const int n = stream->readBytes(buf + outLen, want < avail ? want : avail);
+    if (n <= 0) break;
+    outLen += n;
+    if (cl > 0 && outLen >= cl) break;
+  }
+  if (cl > 0 && outLen < cl) {
+    Serial.printf("[osrs-icons] png short %d/%d\n", outLen, cl);
+    outLen = 0;
+    return false;
+  }
+  if (cl < 0 && outLen >= cap && stream->available() > 0) {
+    // Unknown length and more bytes waiting — would truncate.
+    Serial.printf("[osrs-icons] png truncated at %d\n", cap);
+    outLen = 0;
+    return false;
+  }
+  return outLen >= 32;
 }
 
 bool downloadPng(const String& imageUrl, uint16_t* dest, int destSize, bool punchBg,
                  const char* label) {
   if (!imageUrl.length()) return false;
+  if (ESP.getMaxAllocHeap() < static_cast<uint32_t>(kMaxPngBytes) + kDecodeHeapMin) {
+    Serial.printf("[osrs-icons] skip download heap %u\n", ESP.getMaxAllocHeap());
+    return false;
+  }
+
+  uint8_t* body = static_cast<uint8_t*>(malloc(kMaxPngBytes));
+  if (!body) return false;
+
   WiFiClientSecure tls;
   HTTPClient http;
-  if (!beginGet(http, tls, imageUrl, "image/png,image/*;q=0.8,*/*;q=0.5")) return false;
-  const int status = http.GET();
-  if (status != 200) {
-    Serial.printf("[osrs-icons] png HTTP %d\n", status);
+  bool ok = false;
+  do {
+    if (!beginGet(http, tls, imageUrl, "image/png,image/*;q=0.8,*/*;q=0.5")) break;
+    const int status = http.GET();
+    if (status != 200) {
+      Serial.printf("[osrs-icons] png HTTP %d\n", status);
+      break;
+    }
+    int len = 0;
+    if (!readPngBody(http, body, kMaxPngBytes, len)) break;
     http.end();
-    return false;
-  }
-  const int cl = http.getSize();
-  if (cl > 200000) {
-    Serial.printf("[osrs-icons] png too large %d\n", cl);
-    http.end();
-    return false;
-  }
-  // getString() reassembles chunked CDN replies (same as GE / hiscores).
-  const String body = http.getString();
+    Serial.printf("[osrs-icons] png %d bytes for %s\n", len, label ? label : "?");
+    ok = decodePng(body, len, dest, destSize, punchBg);
+    // Drop the compressed body as soon as pixels are in the slot.
+    free(body);
+    body = nullptr;
+    return ok;
+  } while (false);
+
   http.end();
-  Serial.printf("[osrs-icons] png %u bytes for %s\n", body.length(), label ? label : "?");
-  if (body.length() < 32 || body.length() > 200000) return false;
-  return decodePng(reinterpret_cast<const uint8_t*>(body.c_str()), body.length(), dest, destSize,
-                   punchBg);
+  free(body);
+  return false;
 }
 
 String synthesizeFileTitle(const char* activity) {
@@ -371,7 +429,9 @@ bool fetchItemOne(ItemSlot& slot) {
 
 void saveBossNvs() {
   // ver(1) + n(1) + for each ready: keyLen(1)+key + BOSS_PIX*2 pixels
-  uint8_t buf[8 + MAX_BOSSES * (1 + 47 + BOSS_PIX * 2)];
+  const size_t cap = 8 + MAX_BOSSES * (1 + 47 + BOSS_PIX * 2);
+  uint8_t* buf = static_cast<uint8_t*>(malloc(cap));
+  if (!buf) return;
   size_t at = 0;
   buf[at++] = 1;
   buf[at++] = 0;  // filled below
@@ -379,7 +439,7 @@ void saveBossNvs() {
   for (int i = 0; i < bossSlotCount; i++) {
     if (!bossSlots[i].ready) continue;
     const size_t klen = strnlen(bossSlots[i].key, sizeof(bossSlots[i].key) - 1);
-    if (klen == 0 || at + 1 + klen + BOSS_PIX * 2 > sizeof(buf)) break;
+    if (klen == 0 || at + 1 + klen + BOSS_PIX * 2 > cap) break;
     buf[at++] = static_cast<uint8_t>(klen);
     memcpy(buf + at, bossSlots[i].key, klen);
     at += klen;
@@ -393,18 +453,21 @@ void saveBossNvs() {
   prefs.begin(NVS_NAMESPACE, false);
   prefs.putBytes(NVS_BOSS_KEY, buf, at);
   prefs.end();
+  free(buf);
 }
 
 void saveItemNvs() {
-  // ver(1) + n(1) + for each ready: id(4) + ITEM_PIX*2 pixels
-  uint8_t buf[8 + MAX_WATCH * (4 + ITEM_PIX * 2)];
+  // ver(kItemNvsVer) + n(1) + for each ready: id(4) + ITEM_PIX*2 pixels
+  const size_t cap = 8 + MAX_WATCH * (4 + ITEM_PIX * 2);
+  uint8_t* buf = static_cast<uint8_t*>(malloc(cap));
+  if (!buf) return;
   size_t at = 0;
-  buf[at++] = 1;
+  buf[at++] = kItemNvsVer;
   buf[at++] = 0;
   uint8_t written = 0;
   for (int i = 0; i < itemSlotCount; i++) {
     if (!itemSlots[i].ready || !itemSlots[i].id) continue;
-    if (at + 4 + ITEM_PIX * 2 > sizeof(buf)) break;
+    if (at + 4 + ITEM_PIX * 2 > cap) break;
     memcpy(buf + at, &itemSlots[i].id, 4);
     at += 4;
     memcpy(buf + at, itemSlots[i].pixels, ITEM_PIX * 2);
@@ -417,6 +480,7 @@ void saveItemNvs() {
   prefs.begin(NVS_NAMESPACE, false);
   prefs.putBytes(NVS_ITEM_KEY, buf, at);
   prefs.end();
+  free(buf);
 }
 
 void loadBossNvs() {
@@ -428,16 +492,24 @@ void loadBossNvs() {
     prefs.end();
     return;
   }
-  uint8_t buf[8 + MAX_BOSSES * (1 + 47 + BOSS_PIX * 2)];
-  const size_t got = prefs.getBytes(NVS_BOSS_KEY, buf, sizeof(buf));
+  const size_t cap = 8 + MAX_BOSSES * (1 + 47 + BOSS_PIX * 2);
+  uint8_t* buf = static_cast<uint8_t*>(malloc(cap));
+  if (!buf) {
+    prefs.end();
+    return;
+  }
+  const size_t got = prefs.getBytes(NVS_BOSS_KEY, buf, cap);
   prefs.end();
-  if (got < 2 || buf[0] != 1) return;
+  if (got < 2 || buf[0] != 1) {
+    free(buf);
+    return;
+  }
   size_t at = 2;
   const int n = buf[1];
   for (int i = 0; i < n && i < MAX_BOSSES; i++) {
-    if (at + 1 > got) return;
+    if (at + 1 > got) break;
     const uint8_t klen = buf[at++];
-    if (klen == 0 || klen > 47 || at + klen + BOSS_PIX * 2 > got) return;
+    if (klen == 0 || klen > 47 || at + klen + BOSS_PIX * 2 > got) break;
     char key[48] = {};
     memcpy(key, buf + at, klen);
     at += klen;
@@ -448,6 +520,7 @@ void loadBossNvs() {
     bossSlots[i].failed = false;
     bossSlotCount = i + 1;
   }
+  free(buf);
   Serial.printf("[osrs-icons] nvs loaded %d boss sprites\n", bossSlotCount);
 }
 
@@ -460,14 +533,23 @@ void loadItemNvs() {
     prefs.end();
     return;
   }
-  uint8_t buf[8 + MAX_WATCH * (4 + ITEM_PIX * 2)];
-  const size_t got = prefs.getBytes(NVS_ITEM_KEY, buf, sizeof(buf));
+  const size_t cap = 8 + MAX_WATCH * (4 + ITEM_PIX * 2);
+  uint8_t* buf = static_cast<uint8_t*>(malloc(cap));
+  if (!buf) {
+    prefs.end();
+    return;
+  }
+  const size_t got = prefs.getBytes(NVS_ITEM_KEY, buf, cap);
   prefs.end();
-  if (got < 2 || buf[0] != 1) return;
+  // Ignore v1 (24×24) blobs after the 16×16 shrink.
+  if (got < 2 || buf[0] != kItemNvsVer) {
+    free(buf);
+    return;
+  }
   size_t at = 2;
   const int n = buf[1];
   for (int i = 0; i < n && i < MAX_WATCH; i++) {
-    if (at + 4 + ITEM_PIX * 2 > got) return;
+    if (at + 4 + ITEM_PIX * 2 > got) break;
     uint32_t id = 0;
     memcpy(&id, buf + at, 4);
     at += 4;
@@ -478,6 +560,7 @@ void loadItemNvs() {
     itemSlots[i].failed = false;
     itemSlotCount = i + 1;
   }
+  free(buf);
   Serial.printf("[osrs-icons] nvs loaded %d item sprites\n", itemSlotCount);
 }
 
@@ -589,8 +672,8 @@ void updateBosses(const Settings& settings) {
   const uint32_t wait = RETRY_MS;
   if (!bossSoon && bossFetchedOnce && millis() - bossLastAttempt < wait) return;
 
-  // Need headroom for PNGdec (~48 KB) + PNG body.
-  if (ESP.getMaxAllocHeap() < 52 * 1024) {
+  // Need headroom for capped PNG body + PNGdec scratch (shared with items).
+  if (ESP.getMaxAllocHeap() < static_cast<uint32_t>(kMaxPngBytes) + kDecodeHeapMin) {
     Serial.printf("[osrs-icons] wait heap %u\n", ESP.getMaxAllocHeap());
     return;
   }
@@ -620,7 +703,7 @@ void updateItems(const Settings& settings) {
   const uint32_t wait = RETRY_MS;
   if (!itemSoon && itemFetchedOnce && millis() - itemLastAttempt < wait) return;
 
-  if (ESP.getMaxAllocHeap() < 52 * 1024) {
+  if (ESP.getMaxAllocHeap() < static_cast<uint32_t>(kMaxPngBytes) + kDecodeHeapMin) {
     Serial.printf("[osrs-icons] wait heap %u (items)\n", ESP.getMaxAllocHeap());
     return;
   }

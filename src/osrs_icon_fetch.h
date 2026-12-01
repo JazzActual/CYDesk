@@ -10,7 +10,8 @@ namespace osrs {
 namespace icons {
 
 constexpr int BOSS_ICON_SIZE = 16;
-constexpr int ITEM_ICON_SIZE = 24;
+// Match boss size so GE + boss caches stay lean on 2.8" (hero upscales 4×/6×).
+constexpr int ITEM_ICON_SIZE = 16;
 
 // Call after settings load / save so the wanted list matches NVS.
 void prepareBosses(const Settings& settings);
