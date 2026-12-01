@@ -6,6 +6,7 @@
 #include "layout.h"
 #include "osrs_ge_service.h"
 #include "osrs_helpers.h"
+#include "osrs_icon_fetch.h"
 #include "osrs_icons.h"
 #include "theme.h"
 
@@ -265,7 +266,18 @@ void drawBody(TFT_eSPI& tft) {
 
 uint32_t OsrsGePage::signature() const {
   if (!settings_.osrsWatch.length()) return 0;
-  return 0xA0000000u | osrs::ge::generation();
+  // Redraw when prices land, when an item icon finishes downloading, or when
+  // the configured watchlist changes (icons must not wait on the GE poll).
+  uint32_t sig = 0xA0000000u;
+  sig |= (osrs::ge::generation() & 0x0FFFu);
+  sig |= (osrs::icons::itemGeneration() & 0x0FFFu) << 12;
+  uint32_t h = 2166136261u;
+  for (unsigned i = 0; i < settings_.osrsWatch.length(); i++) {
+    h ^= static_cast<uint8_t>(settings_.osrsWatch[i]);
+    h *= 16777619u;
+  }
+  sig ^= (h & 0xFFu) << 24;
+  return sig;
 }
 
 void OsrsGePage::draw(TFT_eSPI& tft) {

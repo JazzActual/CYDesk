@@ -1,6 +1,6 @@
-// OSRS icon lookup. Skills/items may be PROGMEM-baked; boss sprites come from
-// the on-demand RAM/NVS cache (configured bosses only). Letter fallback when
-// missing.
+// OSRS icon lookup. Skills may be PROGMEM-baked; boss / GE item sprites come
+// from the on-demand RAM/NVS cache (configured entries only). Letter fallback
+// when missing.
 #pragma once
 #include <Arduino.h>
 #include <TFT_eSPI.h>
@@ -17,7 +17,7 @@ struct Sprite {
 // Item bake chroma key (magenta). Draw skips these so the page/vignette shows.
 constexpr uint16_t kChroma = 0xF81F;
 
-// Returns a sprite when a baked icon exists; otherwise pixels == nullptr.
+// Returns a sprite when cached (or baked for skills); otherwise pixels == nullptr.
 Sprite item(uint32_t id);
 Sprite skill(uint8_t skillId);
 Sprite boss(const char* activityOrLabel);

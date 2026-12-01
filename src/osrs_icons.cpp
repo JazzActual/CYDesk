@@ -17,10 +17,8 @@ void logOnce() {
   size_t skills = 0;
   for (size_t i = 0; i < data::kSkillCount; i++)
     if (data::kSkills[i].pixels) skills++;
-  Serial.printf("[osrs-icons] baked skills %u/%u items %u bosses %u\n",
-                static_cast<unsigned>(skills), static_cast<unsigned>(data::kSkillCount),
-                static_cast<unsigned>(data::kItemCount),
-                static_cast<unsigned>(data::kBossCount));
+  Serial.printf("[osrs-icons] baked skills %u/%u (items/bosses on-demand)\n",
+                static_cast<unsigned>(skills), static_cast<unsigned>(data::kSkillCount));
 }
 
 void drawLetterGutter(TFT_eSPI& tft, int x, int y, int size, char letter, uint16_t bg,
@@ -61,7 +59,10 @@ uint16_t blend565(uint16_t fg, uint16_t bg, uint8_t a) {
 
 Sprite item(uint32_t id) {
   logOnce();
-
+  // Prefer the on-demand cache (configured watchlist only). PROGMEM item packs
+  // are intentionally empty — see tools/bake_osrs_icons.py.
+  Sprite cached = itemCached(id);
+  if (cached.pixels) return cached;
   for (size_t i = 0; i < data::kItemCount; i++) {
     if (data::kItems[i].id == id) return data::kItems[i].sprite;
   }

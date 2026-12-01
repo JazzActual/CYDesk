@@ -18,34 +18,58 @@ namespace {
 // for Cloudflare chunked replies.
 constexpr const char* UA = "CYDesk-OSRS/0.1 (contact: cydesk.local)";
 constexpr const char* NVS_NAMESPACE = "cydesk";
-constexpr const char* NVS_KEY = "osrsbic";
+constexpr const char* NVS_BOSS_KEY = "osrsbic";
+constexpr const char* NVS_ITEM_KEY = "osrsic";
 constexpr uint32_t HTTP_TIMEOUT_MS = 12000;
 constexpr uint32_t RETRY_MS = 60 * 1000;
-constexpr int PIX = BOSS_ICON_SIZE * BOSS_ICON_SIZE;
+constexpr int BOSS_PIX = BOSS_ICON_SIZE * BOSS_ICON_SIZE;
+constexpr int ITEM_PIX = ITEM_ICON_SIZE * ITEM_ICON_SIZE;
 // Navy desk background (matches tools/bake_osrs_icons.py BG).
 constexpr uint16_t kNavy565 = 0x0883;
 constexpr uint32_t kNavyArgb = 0xFF0A1018u;
+// Magenta chroma for GE inventory holes (matches osrs_icons::kChroma / bake).
+constexpr uint16_t kChroma565 = 0xF81F;
+constexpr uint32_t kChromaArgb = 0xFFFF00FFu;
 // Decode source capped so the PNG work buffer stays small.
 constexpr int kMaxSrc = 64;
 
-struct Slot {
+struct BossSlot {
   char key[48] = {};
-  uint16_t pixels[PIX] = {};
+  uint16_t pixels[BOSS_PIX] = {};
   bool ready = false;
   bool failed = false;
 };
 
-Slot slots[MAX_BOSSES];
-int slotCount = 0;
-String wantedRaw;
-bool listKnown = false;
-bool soon = true;
-bool busy = false;
-bool fetchedOnce = false;
-uint32_t epoch = 0;
-uint32_t lastAttempt = 0;
-int fetchCursor = 0;
-bool nvsLoaded = false;
+struct ItemSlot {
+  uint32_t id = 0;
+  uint16_t pixels[ITEM_PIX] = {};
+  bool ready = false;
+  bool failed = false;
+};
+
+BossSlot bossSlots[MAX_BOSSES];
+int bossSlotCount = 0;
+String wantedBosses;
+bool bossListKnown = false;
+bool bossSoon = true;
+bool bossBusy = false;
+bool bossFetchedOnce = false;
+uint32_t bossEpoch = 0;
+uint32_t bossLastAttempt = 0;
+int bossFetchCursor = 0;
+bool bossNvsLoaded = false;
+
+ItemSlot itemSlots[MAX_WATCH];
+int itemSlotCount = 0;
+String wantedItems;
+bool itemListKnown = false;
+bool itemSoon = true;
+bool itemBusy = false;
+bool itemFetchedOnce = false;
+uint32_t itemEpoch = 0;
+uint32_t itemLastAttempt = 0;
+int itemFetchCursor = 0;
+bool itemNvsLoaded = false;
 
 // Hiscores activity (or substring) → wiki File title. Strings only — no pixels.
 struct BossFile {
@@ -90,7 +114,8 @@ const char* fileTitleFor(const char* activity) {
   return nullptr;
 }
 
-void bump() { epoch++; }
+void bumpBoss() { bossEpoch++; }
+void bumpItem() { itemEpoch++; }
 
 bool beginGet(HTTPClient& http, WiFiClientSecure& tls, const String& url, const char* accept) {
   tls.setInsecure();
@@ -167,6 +192,7 @@ struct PngSink {
   int srcH = 0;
   int capW = 0;
   int capH = 0;
+  uint16_t fill = kNavy565;
   bool ok = false;
 };
 
@@ -177,33 +203,56 @@ int pngDraw(PNGDRAW* pDraw) {
   if (!gPng.src || pDraw->y < 0 || pDraw->y >= gPng.capH) return 0;
   if (pDraw->iWidth > gPng.capW) return 0;
   uint16_t line[kMaxSrc];
-  gPngDec.getLineAsRGB565(pDraw, line, PNG_RGB565_LITTLE_ENDIAN, kNavyArgb);
+  const uint32_t bg =
+      gPng.fill == kChroma565 ? kChromaArgb : kNavyArgb;
+  gPngDec.getLineAsRGB565(pDraw, line, PNG_RGB565_LITTLE_ENDIAN, bg);
   memcpy(gPng.src + pDraw->y * gPng.capW, line, static_cast<size_t>(pDraw->iWidth) * 2);
-  // Clear unused right edge so scale samples navy.
+  // Clear unused right edge so scale samples the fill color.
   for (int x = pDraw->iWidth; x < gPng.capW; x++) {
-    gPng.src[pDraw->y * gPng.capW + x] = kNavy565;
+    gPng.src[pDraw->y * gPng.capW + x] = gPng.fill;
   }
   return 1;
 }
 
-void scaleInto(const uint16_t* src, int sw, int sh, uint16_t* dest) {
-  for (int dy = 0; dy < BOSS_ICON_SIZE; dy++) {
-    const int sy = (dy * sh) / BOSS_ICON_SIZE;
-    for (int dx = 0; dx < BOSS_ICON_SIZE; dx++) {
-      const int sx = (dx * sw) / BOSS_ICON_SIZE;
-      dest[dy * BOSS_ICON_SIZE + dx] = src[sy * sw + sx];
+void scaleInto(const uint16_t* src, int sw, int sh, uint16_t* dest, int size) {
+  for (int dy = 0; dy < size; dy++) {
+    const int sy = (dy * sh) / size;
+    for (int dx = 0; dx < size; dx++) {
+      const int sx = (dx * sw) / size;
+      dest[dy * size + dx] = src[sy * sw + sx];
     }
   }
 }
 
-bool decodePngToSlot(const uint8_t* data, int len, Slot& slot) {
-  if (!data || len < 32) return false;
+void punchItemHoles(uint16_t* pixels, int count) {
+  // Match tools/bake_osrs_icons.py is_inventory_hole on RGB565 samples.
+  for (int i = 0; i < count; i++) {
+    const uint16_t c = pixels[i];
+    if (c == kChroma565) continue;
+    const int r = (c >> 11) & 0x1F;
+    const int g = (c >> 5) & 0x3F;
+    const int b = c & 0x1F;
+    // Classic magenta key (high R/B, low G).
+    if (r >= 24 && b >= 24 && g <= 5) {
+      pixels[i] = kChroma565;
+      continue;
+    }
+    // Near-black inventory leftover.
+    if (r <= 1 && g <= 2 && b <= 1) {
+      pixels[i] = kChroma565;
+    }
+  }
+}
+
+bool decodePng(const uint8_t* data, int len, uint16_t* dest, int destSize, bool punchBg) {
+  if (!data || len < 32 || !dest || destSize <= 0) return false;
   if (ESP.getMaxAllocHeap() < 52 * 1024) {
     Serial.printf("[osrs-icons] skip decode heap %u\n", ESP.getMaxAllocHeap());
     return false;
   }
 
   gPng = PngSink();
+  gPng.fill = punchBg ? kChroma565 : kNavy565;
   const int rcOpen = gPngDec.openRAM(const_cast<uint8_t*>(data), len, pngDraw);
   if (rcOpen != PNG_SUCCESS) {
     Serial.printf("[osrs-icons] png open %d\n", rcOpen);
@@ -222,7 +271,7 @@ bool decodePngToSlot(const uint8_t* data, int len, Slot& slot) {
     gPngDec.close();
     return false;
   }
-  for (int i = 0; i < w * h; i++) src[i] = kNavy565;
+  for (int i = 0; i < w * h; i++) src[i] = gPng.fill;
   gPng.src = src;
   gPng.srcW = w;
   gPng.srcH = h;
@@ -238,14 +287,14 @@ bool decodePngToSlot(const uint8_t* data, int len, Slot& slot) {
     return false;
   }
 
-  scaleInto(src, w, h, slot.pixels);
+  scaleInto(src, w, h, dest, destSize);
   free(src);
-  slot.ready = true;
-  slot.failed = false;
+  if (punchBg) punchItemHoles(dest, destSize * destSize);
   return true;
 }
 
-bool downloadPng(const String& imageUrl, Slot& slot) {
+bool downloadPng(const String& imageUrl, uint16_t* dest, int destSize, bool punchBg,
+                 const char* label) {
   if (!imageUrl.length()) return false;
   WiFiClientSecure tls;
   HTTPClient http;
@@ -265,9 +314,10 @@ bool downloadPng(const String& imageUrl, Slot& slot) {
   // getString() reassembles chunked CDN replies (same as GE / hiscores).
   const String body = http.getString();
   http.end();
-  Serial.printf("[osrs-icons] png %u bytes for %s\n", body.length(), slot.key);
+  Serial.printf("[osrs-icons] png %u bytes for %s\n", body.length(), label ? label : "?");
   if (body.length() < 32 || body.length() > 200000) return false;
-  return decodePngToSlot(reinterpret_cast<const uint8_t*>(body.c_str()), body.length(), slot);
+  return decodePng(reinterpret_cast<const uint8_t*>(body.c_str()), body.length(), dest, destSize,
+                   punchBg);
 }
 
 String synthesizeFileTitle(const char* activity) {
@@ -275,7 +325,7 @@ String synthesizeFileTitle(const char* activity) {
   return String("File:") + activity + " icon.png";
 }
 
-bool fetchOne(Slot& slot) {
+bool fetchBossOne(BossSlot& slot) {
   if (!slot.key[0] || slot.ready) return false;
   Serial.printf("[osrs-icons] fetch boss '%s' (heap %u max %u)\n", slot.key, ESP.getFreeHeap(),
                 ESP.getMaxAllocHeap());
@@ -287,52 +337,99 @@ bool fetchOne(Slot& slot) {
     slot.failed = true;
     return false;
   }
-  if (!downloadPng(imageUrl, slot)) {
+  if (!downloadPng(imageUrl, slot.pixels, BOSS_ICON_SIZE, false, slot.key)) {
     slot.failed = true;
     return false;
   }
-  Serial.printf("[osrs-icons] ready %s\n", slot.key);
-  bump();
+  slot.ready = true;
+  slot.failed = false;
+  Serial.printf("[osrs-icons] ready boss %s\n", slot.key);
+  bumpBoss();
   return true;
 }
 
-void saveNvs() {
-  // ver(1) + n(1) + for each ready: keyLen(1)+key + PIX*2 pixels
-  uint8_t buf[8 + MAX_BOSSES * (1 + 47 + PIX * 2)];
+bool fetchItemOne(ItemSlot& slot) {
+  if (!slot.id || slot.ready) return false;
+  char label[16];
+  snprintf(label, sizeof(label), "%lu", static_cast<unsigned long>(slot.id));
+  Serial.printf("[osrs-icons] fetch item %s (heap %u max %u)\n", label, ESP.getFreeHeap(),
+                ESP.getMaxAllocHeap());
+  // Prefer WeirdGloop static inventory sprites (PNG). Jagex obj_sprite is GIF —
+  // no GIF decoder on device, so that host-side bake fallback stays host-only.
+  const String url =
+      String("https://chisel.weirdgloop.org/static/img/osrs-sprite/") + label + ".png";
+  if (!downloadPng(url, slot.pixels, ITEM_ICON_SIZE, true, label)) {
+    slot.failed = true;
+    return false;
+  }
+  slot.ready = true;
+  slot.failed = false;
+  Serial.printf("[osrs-icons] ready item %s\n", label);
+  bumpItem();
+  return true;
+}
+
+void saveBossNvs() {
+  // ver(1) + n(1) + for each ready: keyLen(1)+key + BOSS_PIX*2 pixels
+  uint8_t buf[8 + MAX_BOSSES * (1 + 47 + BOSS_PIX * 2)];
   size_t at = 0;
   buf[at++] = 1;
   buf[at++] = 0;  // filled below
   uint8_t written = 0;
-  for (int i = 0; i < slotCount; i++) {
-    if (!slots[i].ready) continue;
-    const size_t klen = strnlen(slots[i].key, sizeof(slots[i].key) - 1);
-    if (klen == 0 || at + 1 + klen + PIX * 2 > sizeof(buf)) break;
+  for (int i = 0; i < bossSlotCount; i++) {
+    if (!bossSlots[i].ready) continue;
+    const size_t klen = strnlen(bossSlots[i].key, sizeof(bossSlots[i].key) - 1);
+    if (klen == 0 || at + 1 + klen + BOSS_PIX * 2 > sizeof(buf)) break;
     buf[at++] = static_cast<uint8_t>(klen);
-    memcpy(buf + at, slots[i].key, klen);
+    memcpy(buf + at, bossSlots[i].key, klen);
     at += klen;
-    memcpy(buf + at, slots[i].pixels, PIX * 2);
-    at += PIX * 2;
+    memcpy(buf + at, bossSlots[i].pixels, BOSS_PIX * 2);
+    at += BOSS_PIX * 2;
     written++;
   }
   buf[1] = written;
 
   Preferences prefs;
   prefs.begin(NVS_NAMESPACE, false);
-  prefs.putBytes(NVS_KEY, buf, at);
+  prefs.putBytes(NVS_BOSS_KEY, buf, at);
   prefs.end();
 }
 
-void loadNvs() {
-  if (nvsLoaded) return;
-  nvsLoaded = true;
+void saveItemNvs() {
+  // ver(1) + n(1) + for each ready: id(4) + ITEM_PIX*2 pixels
+  uint8_t buf[8 + MAX_WATCH * (4 + ITEM_PIX * 2)];
+  size_t at = 0;
+  buf[at++] = 1;
+  buf[at++] = 0;
+  uint8_t written = 0;
+  for (int i = 0; i < itemSlotCount; i++) {
+    if (!itemSlots[i].ready || !itemSlots[i].id) continue;
+    if (at + 4 + ITEM_PIX * 2 > sizeof(buf)) break;
+    memcpy(buf + at, &itemSlots[i].id, 4);
+    at += 4;
+    memcpy(buf + at, itemSlots[i].pixels, ITEM_PIX * 2);
+    at += ITEM_PIX * 2;
+    written++;
+  }
+  buf[1] = written;
+
+  Preferences prefs;
+  prefs.begin(NVS_NAMESPACE, false);
+  prefs.putBytes(NVS_ITEM_KEY, buf, at);
+  prefs.end();
+}
+
+void loadBossNvs() {
+  if (bossNvsLoaded) return;
+  bossNvsLoaded = true;
   Preferences prefs;
   prefs.begin(NVS_NAMESPACE, true);
-  if (!prefs.isKey(NVS_KEY)) {
+  if (!prefs.isKey(NVS_BOSS_KEY)) {
     prefs.end();
     return;
   }
-  uint8_t buf[8 + MAX_BOSSES * (1 + 47 + PIX * 2)];
-  const size_t got = prefs.getBytes(NVS_KEY, buf, sizeof(buf));
+  uint8_t buf[8 + MAX_BOSSES * (1 + 47 + BOSS_PIX * 2)];
+  const size_t got = prefs.getBytes(NVS_BOSS_KEY, buf, sizeof(buf));
   prefs.end();
   if (got < 2 || buf[0] != 1) return;
   size_t at = 2;
@@ -340,81 +437,157 @@ void loadNvs() {
   for (int i = 0; i < n && i < MAX_BOSSES; i++) {
     if (at + 1 > got) return;
     const uint8_t klen = buf[at++];
-    if (klen == 0 || klen > 47 || at + klen + PIX * 2 > got) return;
-    // Stash into a temporary; applyList remaps by key.
-    // Keep in slots temporarily using key match later — store in side buffer via slots if empty.
+    if (klen == 0 || klen > 47 || at + klen + BOSS_PIX * 2 > got) return;
     char key[48] = {};
     memcpy(key, buf + at, klen);
     at += klen;
-    // Find or create: during load before apply, put into sequential slots.
-    strncpy(slots[i].key, key, sizeof(slots[i].key) - 1);
-    memcpy(slots[i].pixels, buf + at, PIX * 2);
-    at += PIX * 2;
-    slots[i].ready = true;
-    slots[i].failed = false;
-    slotCount = i + 1;
+    strncpy(bossSlots[i].key, key, sizeof(bossSlots[i].key) - 1);
+    memcpy(bossSlots[i].pixels, buf + at, BOSS_PIX * 2);
+    at += BOSS_PIX * 2;
+    bossSlots[i].ready = true;
+    bossSlots[i].failed = false;
+    bossSlotCount = i + 1;
   }
-  Serial.printf("[osrs-icons] nvs loaded %d boss sprites\n", slotCount);
+  Serial.printf("[osrs-icons] nvs loaded %d boss sprites\n", bossSlotCount);
 }
 
-void applyList(const Settings& settings) {
-  loadNvs();
-  if (listKnown && settings.osrsBosses == wantedRaw) return;
-  listKnown = true;
-  const bool changed = wantedRaw != settings.osrsBosses;
-  wantedRaw = settings.osrsBosses;
+void loadItemNvs() {
+  if (itemNvsLoaded) return;
+  itemNvsLoaded = true;
+  Preferences prefs;
+  prefs.begin(NVS_NAMESPACE, true);
+  if (!prefs.isKey(NVS_ITEM_KEY)) {
+    prefs.end();
+    return;
+  }
+  uint8_t buf[8 + MAX_WATCH * (4 + ITEM_PIX * 2)];
+  const size_t got = prefs.getBytes(NVS_ITEM_KEY, buf, sizeof(buf));
+  prefs.end();
+  if (got < 2 || buf[0] != 1) return;
+  size_t at = 2;
+  const int n = buf[1];
+  for (int i = 0; i < n && i < MAX_WATCH; i++) {
+    if (at + 4 + ITEM_PIX * 2 > got) return;
+    uint32_t id = 0;
+    memcpy(&id, buf + at, 4);
+    at += 4;
+    itemSlots[i].id = id;
+    memcpy(itemSlots[i].pixels, buf + at, ITEM_PIX * 2);
+    at += ITEM_PIX * 2;
+    itemSlots[i].ready = id != 0;
+    itemSlots[i].failed = false;
+    itemSlotCount = i + 1;
+  }
+  Serial.printf("[osrs-icons] nvs loaded %d item sprites\n", itemSlotCount);
+}
+
+void applyBossList(const Settings& settings) {
+  loadBossNvs();
+  if (bossListKnown && settings.osrsBosses == wantedBosses) return;
+  bossListKnown = true;
+  const bool changed = wantedBosses != settings.osrsBosses;
+  wantedBosses = settings.osrsBosses;
 
   BossItem bosses[MAX_BOSSES];
   const int n = normalizeBosses(settings.osrsBosses, bosses, MAX_BOSSES);
 
-  Slot next[MAX_BOSSES];
+  BossSlot next[MAX_BOSSES];
   for (int i = 0; i < n; i++) {
     strncpy(next[i].key, bosses[i].activity, sizeof(next[i].key) - 1);
-    for (int j = 0; j < slotCount; j++) {
-      if (slots[j].ready && strcasecmp(slots[j].key, next[i].key) == 0) {
-        next[i] = slots[j];
+    for (int j = 0; j < bossSlotCount; j++) {
+      if (bossSlots[j].ready && strcasecmp(bossSlots[j].key, next[i].key) == 0) {
+        next[i] = bossSlots[j];
         break;
       }
     }
     strncpy(next[i].key, bosses[i].activity, sizeof(next[i].key) - 1);
   }
-  for (int i = 0; i < MAX_BOSSES; i++) slots[i] = i < n ? next[i] : Slot();
-  slotCount = n;
-  fetchCursor = 0;
+  for (int i = 0; i < MAX_BOSSES; i++) bossSlots[i] = i < n ? next[i] : BossSlot();
+  bossSlotCount = n;
+  bossFetchCursor = 0;
   if (changed) {
-    soon = n > 0;
-    bump();
+    bossSoon = n > 0;
+    bumpBoss();
   }
 }
 
-int nextMissing() {
-  if (slotCount <= 0) return -1;
-  for (int step = 0; step < slotCount; step++) {
-    const int i = (fetchCursor + step) % slotCount;
-    if (!slots[i].ready && !slots[i].failed && slots[i].key[0]) return i;
+void applyItemList(const Settings& settings) {
+  loadItemNvs();
+  if (itemListKnown && settings.osrsWatch == wantedItems) return;
+  itemListKnown = true;
+  const bool changed = wantedItems != settings.osrsWatch;
+  wantedItems = settings.osrsWatch;
+
+  WatchItem items[MAX_WATCH];
+  const int n = normalizeWatchlist(settings.osrsWatch, items, MAX_WATCH);
+
+  ItemSlot next[MAX_WATCH];
+  for (int i = 0; i < n; i++) {
+    next[i].id = items[i].id;
+    for (int j = 0; j < itemSlotCount; j++) {
+      if (itemSlots[j].ready && itemSlots[j].id == next[i].id) {
+        next[i] = itemSlots[j];
+        break;
+      }
+    }
+    next[i].id = items[i].id;
+  }
+  for (int i = 0; i < MAX_WATCH; i++) itemSlots[i] = i < n ? next[i] : ItemSlot();
+  itemSlotCount = n;
+  itemFetchCursor = 0;
+  if (changed) {
+    itemSoon = n > 0;
+    bumpItem();
+  }
+}
+
+int nextMissingBoss() {
+  if (bossSlotCount <= 0) return -1;
+  for (int step = 0; step < bossSlotCount; step++) {
+    const int i = (bossFetchCursor + step) % bossSlotCount;
+    if (!bossSlots[i].ready && !bossSlots[i].failed && bossSlots[i].key[0]) return i;
   }
   return -1;
 }
 
-void fetchPass() {
-  const int i = nextMissing();
+int nextMissingItem() {
+  if (itemSlotCount <= 0) return -1;
+  for (int step = 0; step < itemSlotCount; step++) {
+    const int i = (itemFetchCursor + step) % itemSlotCount;
+    if (!itemSlots[i].ready && !itemSlots[i].failed && itemSlots[i].id) return i;
+  }
+  return -1;
+}
+
+void fetchBossPass() {
+  const int i = nextMissingBoss();
   if (i < 0) return;
-  fetchCursor = (i + 1) % slotCount;
-  const bool ok = fetchOne(slots[i]);
-  if (ok) saveNvs();
+  bossFetchCursor = (i + 1) % bossSlotCount;
+  const bool ok = fetchBossOne(bossSlots[i]);
+  if (ok) saveBossNvs();
+}
+
+void fetchItemPass() {
+  const int i = nextMissingItem();
+  if (i < 0) return;
+  itemFetchCursor = (i + 1) % itemSlotCount;
+  const bool ok = fetchItemOne(itemSlots[i]);
+  if (ok) saveItemNvs();
 }
 
 }  // namespace
 
-void prepareBosses(const Settings& settings) { applyList(settings); }
+void prepareBosses(const Settings& settings) { applyBossList(settings); }
+
+void prepareItems(const Settings& settings) { applyItemList(settings); }
 
 void updateBosses(const Settings& settings) {
-  applyList(settings);
-  if (!slotCount || WiFi.status() != WL_CONNECTED || busy) return;
-  if (nextMissing() < 0) return;
+  applyBossList(settings);
+  if (!bossSlotCount || WiFi.status() != WL_CONNECTED || bossBusy || itemBusy) return;
+  if (nextMissingBoss() < 0) return;
 
   const uint32_t wait = RETRY_MS;
-  if (!soon && fetchedOnce && millis() - lastAttempt < wait) return;
+  if (!bossSoon && bossFetchedOnce && millis() - bossLastAttempt < wait) return;
 
   // Need headroom for PNGdec (~48 KB) + PNG body.
   if (ESP.getMaxAllocHeap() < 52 * 1024) {
@@ -423,41 +596,80 @@ void updateBosses(const Settings& settings) {
   }
 
   // After the retry window, clear failed so a transient wiki/CDN miss can recover.
-  if (!soon) {
-    for (int i = 0; i < slotCount; i++) {
-      if (!slots[i].ready) slots[i].failed = false;
+  if (!bossSoon) {
+    for (int i = 0; i < bossSlotCount; i++) {
+      if (!bossSlots[i].ready) bossSlots[i].failed = false;
     }
   }
 
-  soon = false;
-  fetchedOnce = true;
-  lastAttempt = millis();
-  busy = true;
-  fetchPass();
-  busy = false;
+  bossSoon = false;
+  bossFetchedOnce = true;
+  bossLastAttempt = millis();
+  bossBusy = true;
+  fetchBossPass();
+  bossBusy = false;
   // If more bosses still missing, pull again next loop without the retry wait.
-  if (nextMissing() >= 0) soon = true;
+  if (nextMissingBoss() >= 0) bossSoon = true;
 }
 
-uint32_t bossGeneration() { return epoch; }
+void updateItems(const Settings& settings) {
+  applyItemList(settings);
+  if (!itemSlotCount || WiFi.status() != WL_CONNECTED || itemBusy || bossBusy) return;
+  if (nextMissingItem() < 0) return;
+
+  const uint32_t wait = RETRY_MS;
+  if (!itemSoon && itemFetchedOnce && millis() - itemLastAttempt < wait) return;
+
+  if (ESP.getMaxAllocHeap() < 52 * 1024) {
+    Serial.printf("[osrs-icons] wait heap %u (items)\n", ESP.getMaxAllocHeap());
+    return;
+  }
+
+  if (!itemSoon) {
+    for (int i = 0; i < itemSlotCount; i++) {
+      if (!itemSlots[i].ready) itemSlots[i].failed = false;
+    }
+  }
+
+  itemSoon = false;
+  itemFetchedOnce = true;
+  itemLastAttempt = millis();
+  itemBusy = true;
+  fetchItemPass();
+  itemBusy = false;
+  if (nextMissingItem() >= 0) itemSoon = true;
+}
+
+uint32_t bossGeneration() { return bossEpoch; }
+uint32_t itemGeneration() { return itemEpoch; }
 
 Sprite bossCached(const char* activityOrLabel) {
   if (!activityOrLabel || !activityOrLabel[0]) return Sprite{nullptr, 0, 0};
-  for (int i = 0; i < slotCount; i++) {
-    if (!slots[i].ready) continue;
-    if (strcasecmp(activityOrLabel, slots[i].key) == 0) {
-      return Sprite{slots[i].pixels, BOSS_ICON_SIZE, BOSS_ICON_SIZE};
+  for (int i = 0; i < bossSlotCount; i++) {
+    if (!bossSlots[i].ready) continue;
+    if (strcasecmp(activityOrLabel, bossSlots[i].key) == 0) {
+      return Sprite{bossSlots[i].pixels, BOSS_ICON_SIZE, BOSS_ICON_SIZE};
     }
-    if (strncasecmp(activityOrLabel, slots[i].key, strlen(slots[i].key)) == 0) {
-      return Sprite{slots[i].pixels, BOSS_ICON_SIZE, BOSS_ICON_SIZE};
+    if (strncasecmp(activityOrLabel, bossSlots[i].key, strlen(bossSlots[i].key)) == 0) {
+      return Sprite{bossSlots[i].pixels, BOSS_ICON_SIZE, BOSS_ICON_SIZE};
     }
   }
   return Sprite{nullptr, 0, 0};
 }
 
-bool bossesLoading() {
-  return nextMissing() >= 0;
+Sprite itemCached(uint32_t id) {
+  if (!id) return Sprite{nullptr, 0, 0};
+  for (int i = 0; i < itemSlotCount; i++) {
+    if (!itemSlots[i].ready) continue;
+    if (itemSlots[i].id == id) {
+      return Sprite{itemSlots[i].pixels, ITEM_ICON_SIZE, ITEM_ICON_SIZE};
+    }
+  }
+  return Sprite{nullptr, 0, 0};
 }
+
+bool bossesLoading() { return nextMissingBoss() >= 0; }
+bool itemsLoading() { return nextMissingItem() >= 0; }
 
 }  // namespace icons
 }  // namespace osrs
