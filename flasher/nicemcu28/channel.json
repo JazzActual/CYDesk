@@ -1,8 +1,8 @@
 {
   "name": "CYDesk 2.8 C",
   "board": "nicemcu28",
-  "version": "202612012130",
+  "version": "202612012254",
   "app": "app.bin",
-  "size": 1507552,
-  "sha256": "6fb47c07cdadbc0e34c470293d04455ba34964af6cf4a747131adddebcbe4d25"
+  "size": 1512288,
+  "sha256": "d60e8b1c61c49cf9a5a3cd006586767503ffb24b3cc7abd04ada8aa558e3f112"
 }
