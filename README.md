@@ -110,11 +110,27 @@ Tap anywhere to go to the next one. It wraps around. After a page has been up fo
 
    ![Repos](docs/screens/repos.png)
 
-8. **Status.** Whether Wi-Fi is up, the weather check, and how much memory is free for a download. This page cannot be turned off.
+8. **GE.** Optional [Old School RuneScape](https://oldschool.runescape.com/) Grand Exchange watchlist (1–3 items). Public wiki prices only — no Jagex password. One item gets a large centered icon on a soft gray vignette, buy/sell lines, and a short daily price sparkline. Turn the page on under Screens and add `id,name` lines on the settings page.
+
+   ![GE](docs/screens/ge.png)
+
+9. **Combat.** Optional OSRS page: big **combat level** plus Attack, Strength, Defence, Hitpoints, Ranged, Prayer, and Magic. Shares the RSN and hiscores mode with Skills and Boss KC. Starts off until you enable it.
+
+   ![Combat](docs/screens/combat.png)
+
+10. **Skills.** Optional OSRS page: all skills including combat and Sailing, with **total level** in the header. Same RSN / refresh as Combat.
+
+   ![Skills](docs/screens/skills.png)
+
+11. **Boss KC.** Optional OSRS page: up to three bosses in horizontal columns with kill counts. Match official hiscores activity names (`Activity Name|Short` lines in settings).
+
+   ![Boss KC](docs/screens/boss.png)
+
+12. **Status.** Whether Wi-Fi is up, the weather check, and how much memory is free for a download. This page cannot be turned off.
 
    ![Status](docs/screens/status.png)
 
-Big counts are shortened (1.2k, 12.5k, 1.25M). A page that is on but has nothing saved shows its empty message instead of disappearing. The pictures above use sample names and numbers.
+Big counts are shortened (1.2k, 12.5k, 1.25M). A page that is on but has nothing saved shows its empty message instead of disappearing. The pictures above use sample names and numbers. OSRS pages stay off until you turn them on.
 
 ## First boot
 
@@ -153,6 +169,7 @@ Served by the board at `http://cydesk.local` once it is on your Wi-Fi.
 - WiGLE API name, token, and the time of day to check.
 - Wardrift username and password.
 - Up to four public GitHub repos, one per line.
+- Old School RuneScape (optional). RuneScape name, hiscores mode, GE watchlist (`id,name`), Boss KC list (`Activity Name|Short`, up to three), and refresh minutes. GE / Combat / Skills / Boss KC stay off under Screens until you enable them. Public hiscores and wiki prices only — no Jagex password.
 - Desk pet mode and animal.
 - Firmware. Build id, **Check for updates** against the published channel for this board size, and a short note on USB / espota backups (see [Updating firmware](#updating-firmware)).
 

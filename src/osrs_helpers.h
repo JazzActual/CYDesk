@@ -36,6 +36,7 @@ enum SkillId : uint8_t {
   SkillRunecraft,
   SkillHunter,
   SkillConstruction,
+  SkillSailing,
   SkillCount
 };
 
