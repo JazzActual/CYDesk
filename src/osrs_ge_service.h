@@ -3,8 +3,9 @@
 // Prefer WeirdGloop multi-id (`id=a|b|c`) when two or more IDs are set; fall
 // back to wiki Real-time Prices per id. Never fetch bulk /latest or /mapping.
 //
-// One-item pages also keep a compact buy-price sparkline (up to 21 points),
-// seeded from the wiki 24h timeseries and refreshed locally like GitHub stars.
+// Each watchlist item keeps a compact buy-price sparkline (up to 21 points),
+// seeded from the wiki 24h timeseries (one id at a time) and refreshed locally
+// like GitHub stars.
 #pragma once
 #include "osrs_helpers.h"
 #include "settings.h"

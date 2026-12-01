@@ -37,6 +37,9 @@ bool soon = true;
 bool fetchedOnce = false;
 bool busy = false;
 int wikiCursor = 0;
+int seedCursor = 0;
+bool seedSoon = true;
+uint32_t lastSeedAttempt = 0;
 
 // Per-item sparkline: one sample per local day (GitHub-style), plus an optional
 // one-shot seed from the wiki 24h timeseries for the single-item hero.
@@ -216,7 +219,9 @@ void applyList(const Settings& settings) {
   remapHistory(items, n);
   error = "";
   soon = n > 0;
+  seedSoon = n > 0;
   wikiCursor = 0;
+  seedCursor = 0;
 }
 
 bool beginGet(HTTPClient& http, WiFiClientSecure& tls, const String& url) {
@@ -295,9 +300,10 @@ bool parseWikiOne(const String& body, int index) {
 }
 
 // Pull the last MAX_HISTORY avgLowPrice values without a full JsonDocument of
-// 365 rows (body is ~40 KB; a light scan keeps the heap happy).
+// 365 rows (body is ~40 KB; a light scan keeps the heap happy). One id only —
+// callers must not stack seeds for 2–3 watchlist items in the same pass.
 bool seedTimeseries(int index) {
-  if (index != 0 || quoteCount != 1) return false;
+  if (index < 0 || index >= quoteCount || !quotes[index].id) return false;
   Hist& h = hist[index];
   if (h.seeded && h.count >= 2) return true;
   if (ESP.getMaxAllocHeap() < 48 * 1024) return false;
@@ -422,7 +428,6 @@ void fetch(const Settings& settings) {
   bool any = false;
   if (quoteCount == 1) {
     any = fetchWikiOne(0);
-    if (any) seedTimeseries(0);
   } else if (quoteCount >= 2) {
     any = fetchWeirdgloop();
     if (!any) {
@@ -453,11 +458,37 @@ void fetch(const Settings& settings) {
         notePrice(i, static_cast<int32_t>(quotes[i].low));
       }
     }
+    // Prices landed — allow sparkline seeds for any still-empty history slots.
+    seedSoon = true;
     Serial.printf("[osrs-ge] ok: %d/%d prices\n", okN, quoteCount);
   } else {
     markStale();
     fail("Couldn't load GE prices");
   }
+}
+
+int nextUnseeded() {
+  if (quoteCount <= 0) return -1;
+  for (int step = 0; step < quoteCount; step++) {
+    const int i = (seedCursor + step) % quoteCount;
+    if (!quotes[i].ok || !quotes[i].id) continue;
+    if (!(hist[i].seeded && hist[i].count >= 2)) return i;
+  }
+  return -1;
+}
+
+// At most one wiki timeseries body in flight — reuses the existing light scan.
+// Returns true when a seed was attempted (caller may chain the next id soon).
+bool seedPass() {
+  const int i = nextUnseeded();
+  if (i < 0) return false;
+  if (ESP.getMaxAllocHeap() < 48 * 1024) {
+    Serial.printf("[osrs-ge] seed wait heap %u\n", ESP.getMaxAllocHeap());
+    return false;
+  }
+  seedCursor = (i + 1) % quoteCount;
+  seedTimeseries(i);
+  return true;
 }
 
 }  // namespace
@@ -467,6 +498,22 @@ void prepare(const Settings& settings) { applyList(settings); }
 void update(const Settings& settings) {
   applyList(settings);
   if (!quoteCount || WiFi.status() != WL_CONNECTED || busy) return;
+
+  // Sparkline seed is independent of the GE price poll minutes: one watchlist
+  // id per pass so 2–3 items each get a chart without stacking ~40 KB bodies.
+  if (nextUnseeded() >= 0) {
+    const bool due = seedSoon || millis() - lastSeedAttempt >= RETRY_MS;
+    if (due) {
+      seedSoon = false;
+      lastSeedAttempt = millis();
+      busy = true;
+      const bool attempted = seedPass();
+      busy = false;
+      // Chain the next id immediately only after an attempt; heap misses wait
+      // for RETRY_MS so we do not spin the loop.
+      if (attempted && nextUnseeded() >= 0) seedSoon = true;
+    }
+  }
 
   const uint32_t wait = error.length() ? RETRY_MS : refreshMs();
   if (!soon && fetchedOnce && millis() - lastAttempt < wait) return;

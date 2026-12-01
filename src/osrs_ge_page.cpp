@@ -1,11 +1,13 @@
 #include "osrs_ge_page.h"
 
 #include <WiFi.h>
+#include <string.h>
 
 #include "fonts.h"
 #include "layout.h"
 #include "osrs_ge_service.h"
 #include "osrs_helpers.h"
+#include "osrs_icon_fetch.h"
 #include "osrs_icons.h"
 #include "theme.h"
 
@@ -26,19 +28,65 @@ void centerMessage(TFT_eSPI& tft, const char* primary, const char* secondary, ui
   }
 }
 
-String fitWidth(TFT_eSPI& tft, const String& text, int maxWidth) {
-  if (tft.textWidth(text) <= maxWidth) return text;
-  String fitted = text;
-  while (fitted.length() > 1) {
-    fitted.remove(fitted.length() - 1);
-    if (tft.textWidth(fitted + "...") <= maxWidth) return fitted + "...";
-  }
-  return fitted;
-}
-
 char initialOf(const char* name) {
   if (!name || !name[0]) return '?';
   return name[0];
+}
+
+// Pick the largest smooth font that fits on one line (Medium → Small → Tiny).
+fonts::Id nameFontForWidth(TFT_eSPI& tft, const char* name, int maxWidth) {
+  fonts::use(tft, fonts::Id::Medium);
+  if (tft.textWidth(name) <= maxWidth) return fonts::Id::Medium;
+  fonts::use(tft, fonts::Id::Small);
+  if (tft.textWidth(name) <= maxWidth) return fonts::Id::Small;
+  fonts::use(tft, fonts::Id::Tiny);
+  return fonts::Id::Tiny;
+}
+
+// Break at the last space that keeps line1 within maxWidth (Tiny already loaded).
+int wrapBreak(TFT_eSPI& tft, const char* name, int maxWidth) {
+  const int len = strlen(name);
+  int best = -1;
+  for (int i = 0; i < len; i++) {
+    if (name[i] != ' ') continue;
+    char buf[osrs::MAX_NAME + 1];
+    if (i >= static_cast<int>(sizeof(buf))) break;
+    memcpy(buf, name, static_cast<size_t>(i));
+    buf[i] = '\0';
+    if (tft.textWidth(buf) <= maxWidth) best = i;
+  }
+  if (best > 0) return best;
+  // No space fits — hard-split near half so both lines stay short.
+  return len > 1 ? len / 2 : -1;
+}
+
+// Draw the full item name: shrink font first; if Tiny still overflows, wrap to
+// two Tiny lines. Never ellipsis-clips GE names.
+void drawFittedName(TFT_eSPI& tft, const char* name, int x, int y, int maxWidth, uint8_t datum) {
+  if (!name || !name[0] || maxWidth < 8) return;
+  const fonts::Id id = nameFontForWidth(tft, name, maxWidth);
+  fonts::use(tft, id);
+  tft.setTextDatum(datum);
+  if (tft.textWidth(name) <= maxWidth) {
+    tft.drawString(name, x, y);
+    return;
+  }
+  // Overflow only possible at Tiny — wrap rather than truncate.
+  fonts::use(tft, fonts::Id::Tiny);
+  tft.setTextDatum(datum);
+  const int br = wrapBreak(tft, name, maxWidth);
+  if (br <= 0) {
+    tft.drawString(name, x, y);
+    return;
+  }
+  char line1[osrs::MAX_NAME + 1];
+  memcpy(line1, name, static_cast<size_t>(br));
+  line1[br] = '\0';
+  // Skip spaces at the wrap point.
+  const char* line2 = name + br;
+  while (*line2 == ' ') line2++;
+  tft.drawString(line1, x, y);
+  tft.drawString(line2, x, y + 14);
 }
 
 String clockPrice(int64_t value, bool stale) {
@@ -85,10 +133,10 @@ void drawGrayVignette(TFT_eSPI& tft, int cx, int cy, int rCore, int rOuter) {
   tft.fillCircle(cx, cy, rCore, kIconGray);
 }
 
-// GitHub-style thin sparkline from stored buy samples.
-void drawTrend(TFT_eSPI& tft, int itemIndex, int top) {
+// GitHub-style thin sparkline from stored buy samples (hero + multi-item rows).
+void drawTrendAt(TFT_eSPI& tft, int itemIndex, int left, int top, int width, int height) {
   const int n = osrs::ge::historyCount(itemIndex);
-  if (n < 2) return;
+  if (n < 2 || width < 8 || height < 6) return;
   int32_t lo = osrs::ge::historyPrice(itemIndex, 0);
   int32_t hi = lo;
   for (int i = 1; i < n; i++) {
@@ -97,9 +145,6 @@ void drawTrend(TFT_eSPI& tft, int itemIndex, int top) {
     if (value > hi) hi = value;
   }
 
-  const int width = layout::wide(tft) ? 280 : 220;
-  const int height = 24;
-  const int left = (tft.width() - width) / 2;
   const uint16_t color = softAccent();
   int lastX = left;
   int lastY = top + height / 2;
@@ -116,10 +161,15 @@ void drawTrend(TFT_eSPI& tft, int itemIndex, int top) {
   tft.fillRect(lastX - 1, lastY - 1, 3, 3, theme::accent());
 }
 
+void drawTrend(TFT_eSPI& tft, int itemIndex, int top) {
+  const int width = layout::wide(tft) ? 280 : 220;
+  drawTrendAt(tft, itemIndex, (tft.width() - width) / 2, top, width, 24);
+}
+
 void drawHero(TFT_eSPI& tft, const osrs::ge::Quote& q) {
   // Icon is the visual center on a soft gray circular vignette that fades to
   // navy. Sprite is round-masked so square edges never show. No accent rings,
-  // no white/parchment tile. 72 = 3× baked 24; 96 = 4× on taller panels.
+  // no white/parchment tile. On-demand sprites are 16 px → 4×/6× nearest-neighbor.
   const int cx = tft.width() / 2;
   const int iconSize = layout::tall(tft) ? 96 : 72;
   const int fade = 12;  // gray → navy band outside the icon
@@ -128,10 +178,8 @@ void drawHero(TFT_eSPI& tft, const osrs::ge::Quote& q) {
   const int iconCy = iconY + iconSize / 2;
   const int belowIcon = iconY + iconSize + fade;
 
-  fonts::use(tft, fonts::Id::Medium);
-  tft.setTextDatum(TC_DATUM);
   tft.setTextColor(theme::accent(), theme::BG);
-  tft.drawString(fitWidth(tft, q.name, tft.width() - 2 * MARGIN), cx, 4);
+  drawFittedName(tft, q.name, cx, 4, tft.width() - 2 * MARGIN, TC_DATUM);
 
   drawGrayVignette(tft, cx, iconCy, iconSize / 2, iconSize / 2 + fade);
   // Feather the sprite into the gray core so square inventory corners dissolve.
@@ -181,32 +229,41 @@ void drawHero(TFT_eSPI& tft, const osrs::ge::Quote& q) {
 void drawSplit(TFT_eSPI& tft) {
   const int n = 2;
   const int rowH = (tft.height() - 28) / n;
+  const int sparkH = layout::tall(tft) ? 20 : 16;
   for (int i = 0; i < n; i++) {
     const osrs::ge::Quote& q = osrs::ge::at(i);
     const int y = 16 + i * rowH;
     const int icon = 16;
+    const int textLeft = MARGIN + icon + 8;
     osrs::icons::drawOrLetter(tft, MARGIN, y + 10, icon, osrs::icons::item(q.id), initialOf(q.name),
                               theme::BG, theme::PANEL, theme::TEXT);
 
     String count = priceText(q, true);
     fonts::use(tft, fonts::Id::Small);
     const int countW = tft.textWidth(count);
-    fonts::use(tft, fonts::Id::Medium);
-    tft.setTextDatum(TL_DATUM);
-    tft.setTextColor(theme::accent(), theme::BG);
     const int nameMax = tft.width() - MARGIN - icon - 10 - countW - MARGIN;
-    tft.drawString(fitWidth(tft, q.name, nameMax), MARGIN + icon + 8, y + 8);
+    tft.setTextColor(theme::accent(), theme::BG);
+    drawFittedName(tft, q.name, textLeft, y + 8, nameMax, TL_DATUM);
 
     fonts::use(tft, fonts::Id::Small);
     tft.setTextDatum(TR_DATUM);
     tft.setTextColor(q.ok && !q.stale ? theme::TEXT : theme::MUTED, theme::BG);
     tft.drawString(count, tft.width() - MARGIN, y + 10);
 
+    // Leave room if the name wrapped to a second Tiny line (~y+22).
+    const int sellY = y + 36;
     if (q.ok && q.high >= 0) {
       fonts::use(tft, fonts::Id::Tiny);
       tft.setTextDatum(TL_DATUM);
       tft.setTextColor(theme::MUTED, theme::BG);
-      tft.drawString(osrs::formatGp(q.high), MARGIN + icon + 8, y + 32);
+      tft.drawString(osrs::formatGp(q.high), textLeft, sellY);
+    }
+
+    // Compact buy sparkline under the sell line (same hist buffer as the hero).
+    const int sparkTop = y + rowH - sparkH - 8;
+    const int sparkW = tft.width() - textLeft - MARGIN;
+    if (sparkTop > sellY + 14) {
+      drawTrendAt(tft, i, textLeft, sparkTop, sparkW, sparkH);
     }
 
     if (i + 1 < n) {
@@ -218,33 +275,42 @@ void drawSplit(TFT_eSPI& tft) {
 void drawRows(TFT_eSPI& tft) {
   const int n = osrs::ge::count();
   const int rowH = (tft.height() - 28) / n;
+  const int sparkH = layout::tall(tft) ? 16 : 12;
   for (int i = 0; i < n; i++) {
     const osrs::ge::Quote& q = osrs::ge::at(i);
     const int y = 16 + i * rowH;
     const int icon = 16;
-    osrs::icons::drawOrLetter(tft, MARGIN, y + (rowH - icon) / 2, icon, osrs::icons::item(q.id),
+    const int textLeft = MARGIN + icon + 8;
+    // Keep icon + name/price in the upper band; sparkline owns the lower band.
+    const int textBand = rowH - sparkH - 10;
+    osrs::icons::drawOrLetter(tft, MARGIN, y + (textBand - icon) / 2, icon, osrs::icons::item(q.id),
                               initialOf(q.name), theme::BG, theme::PANEL, theme::TEXT);
 
     String count = priceText(q, true);
     fonts::use(tft, fonts::Id::Small);
     const int countW = tft.textWidth(count);
-    fonts::use(tft, fonts::Id::Medium);
-    tft.setTextDatum(TL_DATUM);
-    tft.setTextColor(theme::accent(), theme::BG);
     const int nameMax = tft.width() - MARGIN - icon - 10 - countW - MARGIN;
-    tft.drawString(fitWidth(tft, q.name, nameMax), MARGIN + icon + 8, y + rowH / 2 - 10);
+    // Prefer the upper half of the text band so a wrapped second line stays clear
+    // of the sparkline.
+    tft.setTextColor(theme::accent(), theme::BG);
+    drawFittedName(tft, q.name, textLeft, y + 6, nameMax, TL_DATUM);
 
     fonts::use(tft, fonts::Id::Small);
     tft.setTextDatum(TR_DATUM);
     tft.setTextColor(q.ok && !q.stale ? theme::TEXT : theme::MUTED, theme::BG);
-    tft.drawString(count, tft.width() - MARGIN, y + rowH / 2 - 8);
+    tft.drawString(count, tft.width() - MARGIN, y + 8);
 
     if (layout::wide(tft) && q.ok && q.high >= 0) {
       fonts::use(tft, fonts::Id::Tiny);
       tft.setTextDatum(TL_DATUM);
       tft.setTextColor(theme::MUTED, theme::BG);
-      tft.drawString(osrs::formatGp(q.high), MARGIN + icon + 8, y + rowH / 2 + 10);
+      // Below a possible two-line Tiny name (y+6 / y+20).
+      tft.drawString(osrs::formatGp(q.high), textLeft, y + 36);
     }
+
+    const int sparkTop = y + rowH - sparkH - 4;
+    const int sparkW = tft.width() - textLeft - MARGIN;
+    drawTrendAt(tft, i, textLeft, sparkTop, sparkW, sparkH);
   }
 }
 
@@ -265,7 +331,18 @@ void drawBody(TFT_eSPI& tft) {
 
 uint32_t OsrsGePage::signature() const {
   if (!settings_.osrsWatch.length()) return 0;
-  return 0xA0000000u | osrs::ge::generation();
+  // Redraw when prices land, when an item icon finishes downloading, or when
+  // the configured watchlist changes (icons must not wait on the GE poll).
+  uint32_t sig = 0xA0000000u;
+  sig |= (osrs::ge::generation() & 0x0FFFu);
+  sig |= (osrs::icons::itemGeneration() & 0x0FFFu) << 12;
+  uint32_t h = 2166136261u;
+  for (unsigned i = 0; i < settings_.osrsWatch.length(); i++) {
+    h ^= static_cast<uint8_t>(settings_.osrsWatch[i]);
+    h *= 16777619u;
+  }
+  sig ^= (h & 0xFFu) << 24;
+  return sig;
 }
 
 void OsrsGePage::draw(TFT_eSPI& tft) {

@@ -141,6 +141,7 @@ void serviceSettingsPage() {
     osrs::ge::prepare(settings);
     osrs::hiscores::prepare(settings);
     osrs::icons::prepareBosses(settings);  // force icon fetch for new bosses
+    osrs::icons::prepareItems(settings);   // force icon fetch for new GE items
     rgb_led::apply(settings);  // saved LED color (also ends a live preview)
     applyScreens();
     pages.redraw();
@@ -213,6 +214,7 @@ void setup() {
   settings.load();
   rgb_led::apply(settings);
   osrs::icons::prepareBosses(settings);
+  osrs::icons::prepareItems(settings);
   applyScreens();
   prepareWifi();
 
@@ -296,10 +298,16 @@ void loop() {
         (homeOn && strip == HomeStripSource::Osrs && settings.osrsBosses.length())) {
       osrs::icons::updateBosses(settings);
     }
+    // GE item icons: download only the configured watchlist, immediately after
+    // a list change — not gated on the GE price refresh minutes.
+    if (settings.screenOn(ScreenOsrsGe) && settings.osrsWatch.length()) {
+      osrs::icons::updateItems(settings);
+    }
     // Redraw the visible page when an OSRS fetch finishes (same idea as weather).
     static uint32_t osrsGeGen = 0;
     static uint32_t osrsHsGen = 0;
     static uint32_t osrsBossIconGen = 0;
+    static uint32_t osrsItemIconGen = 0;
     if (osrs::ge::generation() != osrsGeGen) {
       osrsGeGen = osrs::ge::generation();
       pages.dataChanged();
@@ -310,6 +318,10 @@ void loop() {
     }
     if (osrs::icons::bossGeneration() != osrsBossIconGen) {
       osrsBossIconGen = osrs::icons::bossGeneration();
+      pages.dataChanged();
+    }
+    if (osrs::icons::itemGeneration() != osrsItemIconGen) {
+      osrsItemIconGen = osrs::icons::itemGeneration();
       pages.dataChanged();
     }
   } else if (weather::takeChanged()) {
