@@ -1,8 +1,8 @@
 {
   "name": "CYDesk 4.0 R",
   "board": "cyd40",
-  "version": "202612012159",
+  "version": "202612012256",
   "app": "app.bin",
-  "size": 1511952,
-  "sha256": "b88a07f596f62f43fa86970f04a63319ab4239106a65422a40721536d9992b5e"
+  "size": 1494352,
+  "sha256": "e33e0a7fd620e3d75449cbacb83a454769a3fe6f507270dfc52bf2b207a890da"
 }
